@@ -1,0 +1,28 @@
+package unit
+
+import sasl.*
+
+// A user of the sasl package's whole public surface: clever.lock pins the trust surface
+// (code and spec hashes, laws and their status, intrinsics) of every definition these
+// reach, so a change to any of them shows up as a lock difference (tests/run.sh).
+
+fun exchange(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>, ks: &mut Array<Secret<U8>, 128>,
+  out: &mut Bytes, ev: &mut Array<U64, 2>, v: &mut Array<U64, 4>): U64 {
+  sasl_scram_state_size(v)
+  val a = sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64)
+  val b = sasl_scram_start(st, pb, ks, out, b"0123456789abcdefgh", b"", b"pencil", SCRAM_GS2_N,
+    b"", b"")
+  val n = scramStartNonce(st, pb, ks, out, b"rOprNGfwEbeRWgbNEkqO", b"user", b"pencil",
+    SCRAM_GS2_N, b"", b"")
+  val c = sasl_scram_server_first(st, pb, ks, out, b"r=x,s=AA==,i=1")
+  val d = sasl_scram_server_final(st, pb, ks, b"v=", ev)
+  val e = if (sasl_scram_verified(st)) { 0u64 } else { sasl_scram_error(st) }
+  sasl_scram_wipe(st, pb, ks)
+  a ^ b ^ n ^ c ^ d ^ e
+}
+
+fun prep(out: &mut Slice<Secret<U8>>): U64 =
+  sasl_saslprep(out, b"pencil", SASLPREP_QUERY) ^ sasl_saslprep_out_max(6u64)
+
+fun names(): U64 = SCRAM_MECH.len.toU64() ^ SCRAM_MECH_PLUS.len.toU64() ^ SCRAM_PASSWORD_MAX ^
+  SCRAM_SALT_TEXT_MAX

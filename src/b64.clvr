@@ -1,0 +1,214 @@
+package sasl
+
+// Base64 (RFC 4648 §4), standard alphabet with padding, strict: SCRAM allows only "the
+// canonical form with no whitespace" (RFC 5802 §2.1, §7 `base64`). A decoder refuses a
+// character outside the alphabet, a missing or misplaced `=`, a length that is not a multiple
+// of 4, and pad bits that are not zero (RFC 4648 §3.5), so exactly one text decodes to each
+// byte string. Every value here is public: the salt, the nonce, ClientProof after its
+// declassify, and the received ServerSignature.
+//
+// A group of 3 bytes is a 24-bit value and its 4 characters a 32-bit word, first character
+// in the high byte; laws.clvr proves the group functions inverse to each other by `bv`, and
+// the buffer functions only move words in and out.
+//
+// b64Enc and b64Dec are clever-utf8's (formats/utf8/src/base64.clvr, clever-libs bad5ac5e;
+// NOTICE) with the URL-safe alphabet removed; their laws pin them to RFC 4648's table. The
+// group functions do not call them: composed three or four times, their if-chains make a term
+// of more than 100,000 nodes, which the `bv` kernel refuses. The groups use b64EncA and
+// b64DecA, the same maps written without a branch (each range mask used once), which laws.clvr
+// proves equal to b64Enc and b64Dec. Every group function is written without `return` (vals
+// and a final if-else expression), the form `bv` accepts.
+
+// ---- base64 digits (from clever-utf8) -------------------------------------------------------
+
+// The character of a 6-bit value v (v < 64).
+internal fun b64Enc(v: U8): U8 =
+  if (v < 26u8) {
+    v + 65u8
+  } else if (v < 52u8) {
+    v + 71u8
+  } else if (v < 62u8) {
+    v - 4u8
+  } else if (v == 62u8) {
+    43u8
+  } else {
+    47u8
+  }
+
+// The 6-bit value of character c, or 255.
+internal fun b64Dec(c: U8): U8 =
+  if (c >= 65u8 && c <= 90u8) {
+    c - 65u8
+  } else if (c >= 97u8 && c <= 122u8) {
+    c - 71u8
+  } else if (c >= 48u8 && c <= 57u8) {
+    c + 4u8
+  } else if (c == 43u8) {
+    62u8
+  } else if (c == 47u8) {
+    63u8
+  } else {
+    255u8
+  }
+
+// ---- base64 digits without a branch ---------------------------------------------------------
+
+// The character of a 6-bit value v (v < 64), without a branch: b64Enc, by b64_enc_arith.
+internal fun b64EncA(v: U32): U32 =
+  v +% 65u32 +% (((25u32 -% v) >> 8u32) & 6u32) -% (((51u32 -% v) >> 8u32) & 75u32) -%
+  (((61u32 -% v) >> 8u32) & 15u32) +% (((62u32 -% v) >> 8u32) & 3u32)
+
+// The 6-bit value of character c (c < 256), or 255, without a branch: b64Dec, by
+// b64_dec_arith. Each mask is all ones when c is in its range; at most one is.
+internal fun b64DecA(c: U32): U32 {
+  val up = 0u32 -% (((64u32 -% c) & (c -% 91u32)) >> 31u32)
+  val lo = 0u32 -% (((96u32 -% c) & (c -% 123u32)) >> 31u32)
+  val dg = 0u32 -% (((47u32 -% c) & (c -% 58u32)) >> 31u32)
+  val pl = 0u32 -% (((c ^ 43u32) -% 1u32) >> 31u32)
+  val sl = 0u32 -% (((c ^ 47u32) -% 1u32) >> 31u32)
+  255u32 ^ (((255u32 ^ (c -% 65u32)) & up) | ((255u32 ^ (c -% 71u32)) & lo) |
+      ((255u32 ^ (c +% 4u32)) & dg) | (193u32 & pl) | (192u32 & sl))
+}
+
+// ---- base64 groups --------------------------------------------------------------------------
+
+// A group that does not decode.
+internal const B64_BAD: U32 = 0xFFFF_FFFFu32
+
+// The 4 characters of the 24-bit value x (x < 2^24), packed first-character-high.
+internal fun b64Enc3(x: U32): U32 =
+  (b64EncA((x >> 18u32) & 63u32) << 24u32) | (b64EncA((x >> 12u32) & 63u32) << 16u32) |
+  (b64EncA((x >> 6u32) & 63u32) << 8u32) | b64EncA(x & 63u32)
+
+// The 24-bit value of 4 packed characters, or B64_BAD if one is not in the alphabet.
+internal fun b64Dec4(y: U32): U32 {
+  val a = b64DecA(y >> 24u32)
+  val b = b64DecA((y >> 16u32) & 255u32)
+  val c = b64DecA((y >> 8u32) & 255u32)
+  val d = b64DecA(y & 255u32)
+  if ((a | b | c | d) > 63u32) { B64_BAD } else { (a << 18u32) | (b << 12u32) | (c << 6u32) | d }
+}
+
+// The 3 characters and "=" of the 16-bit value x (the last two bytes of a text).
+internal fun b64EncPad1(x: U32): U32 =
+  (b64EncA((x >> 10u32) & 63u32) << 24u32) | (b64EncA((x >> 4u32) & 63u32) << 16u32) |
+  (b64EncA((x << 2u32) & 63u32) << 8u32) | 61u32
+
+// The 16-bit value of "abc=", or B64_BAD if a character is not in the alphabet, the last is
+// not "=", or c's 2 low (pad) bits are not zero.
+internal fun b64DecPad1(y: U32): U32 {
+  val a = b64DecA(y >> 24u32)
+  val b = b64DecA((y >> 16u32) & 255u32)
+  val c = b64DecA((y >> 8u32) & 255u32)
+  if ((a | b | c) > 63u32 || (y & 255u32) != 61u32 || (c & 3u32) != 0u32) {
+    B64_BAD
+  } else {
+    (a << 10u32) | (b << 4u32) | (c >> 2u32)
+  }
+}
+
+// The 2 characters and "==" of the 8-bit value x (the last byte of a text).
+internal fun b64EncPad2(x: U32): U32 =
+  (b64EncA((x >> 2u32) & 63u32) << 24u32) | (b64EncA((x << 4u32) & 63u32) << 16u32) | 0x3D3Du32
+
+// The 8-bit value of "ab==", or B64_BAD if a or b is not in the alphabet, the last two are not
+// "==", or b's 4 low (pad) bits are not zero.
+internal fun b64DecPad2(y: U32): U32 {
+  val a = b64DecA(y >> 24u32)
+  val b = b64DecA((y >> 16u32) & 255u32)
+  if ((a | b) > 63u32 || (y & 0xFFFFu32) != 0x3D3Du32 || (b & 15u32) != 0u32) {
+    B64_BAD
+  } else {
+    (a << 2u32) | (b >> 4u32)
+  }
+}
+
+// ---- base64 buffers -------------------------------------------------------------------------
+
+// The characters of the encoding of n bytes: 4 * ceil(n / 3) (n below 2^62).
+internal fun b64EncodedLen(n: U64): U64 = (n +% 2u64) / 3u64 *% 4u64
+
+// Writes the 4 packed characters w to dst[at, at + 4).
+private fun b64Put(dst: &mut Bytes, at: U64, w: U32) {
+  wr8(dst, at, (w >> 24u32).toU64())
+  wr8(dst, at +% 1u64, ((w >> 16u32) & 255u32).toU64())
+  wr8(dst, at +% 2u64, ((w >> 8u32) & 255u32).toU64())
+  wr8(dst, at +% 3u64, (w & 255u32).toU64())
+}
+
+// The 4 characters src[at, at + 4), packed first-character-high.
+private fun b64Get(src: &Bytes, at: U64): U32 =
+  ((rd8(src, at) << 24u64) | (rd8(src, at +% 1u64) << 16u64) | (rd8(src, at +% 2u64) << 8u64) |
+      rd8(src, at +% 3u64)).truncU32()
+
+// The bytes the group at src[at, at + 4) decodes to: 3, or for the last group of a text 2
+// ("abc=") or 1 ("ab==").
+private fun b64GroupLen(src: &Bytes, at: U64, last: Bool): U64 =
+  if (!last || rd8(src, at +% 3u64) != 61u64) {
+    3u64
+  } else if (rd8(src, at +% 2u64) != 61u64) {
+    2u64
+  } else {
+    1u64
+  }
+
+// The value of the group at src[at, at + 4) as 24 bits, its bytes first (a padded last group
+// shifted up), or B64_BAD. Only the last group of a text may end in "=" or "==".
+private fun b64Group(src: &Bytes, at: U64, last: Bool): U32 {
+  val y = b64Get(src, at)
+  val k = b64GroupLen(src, at, last)
+  val v = if (k == 3u64) { b64Dec4(y) } else if (k == 2u64) { b64DecPad1(y) } else {
+    b64DecPad2(y)
+  }
+  if (v == B64_BAD || k == 3u64) { v } else if (k == 2u64) { v << 8u32 } else { v << 16u32 }
+}
+
+// Writes the encoding of src[from, from + n) to dst[at ..]; the characters written, or
+// E_SPACE (nothing written) when dst has fewer than b64EncodedLen(n) bytes after at, or E_ARG
+// when the source range is not inside src.
+internal fun b64Encode(dst: &mut Bytes, at: U64, src: &Bytes, from: U64, n: U64): U64 {
+  if (from > src.len || n > src.len - from) { return E_ARG }
+  val m = b64EncodedLen(n)
+  if (at > dst.len || m > dst.len - at) { return E_SPACE }
+  val full = n / 3u64
+  for (g in 0u64 until full) {
+    val i = from +% 3u64 *% g
+    val x = (rd8(src, i) << 16u64) | (rd8(src, i +% 1u64) << 8u64) | rd8(src, i +% 2u64)
+    b64Put(dst, at +% 4u64 *% g, b64Enc3(x.truncU32()))
+  }
+  val i = from +% 3u64 *% full
+  val p = at +% 4u64 *% full
+  if (n -% 3u64 *% full == 2u64) {
+    b64Put(dst, p, b64EncPad1(((rd8(src, i) << 8u64) | rd8(src, i +% 1u64)).truncU32()))
+  } else if (n -% 3u64 *% full == 1u64) {
+    b64Put(dst, p, b64EncPad2(rd8(src, i).truncU32()))
+  }
+  m
+}
+
+// Decodes the text src[from, from + n) into dst[0 ..]; the bytes written, or E_MALFORMED
+// (dst unchanged) when the text is not canonical base64 or the range is not inside src, or
+// E_SPACE when dst is too small. An empty text decodes to 0 bytes. These codes are internal:
+// a caller maps them to its own (parseServerFirst: E_SALT; server-final's v=: E_MALFORMED),
+// so neither reaches an export's result.
+internal fun b64Decode(dst: &mut Bytes, src: &Bytes, from: U64, n: U64): U64 {
+  if (from > src.len || n > src.len - from || n % 4u64 != 0u64) { return E_MALFORMED }
+  val groups = n / 4u64
+  // Every group is checked before the first byte is written.
+  var m = 0u64
+  for (g in 0u64 until groups) {
+    val at = from +% 4u64 *% g
+    if (b64Group(src, at, g +% 1u64 == groups) == B64_BAD) { return E_MALFORMED }
+    m = m +% b64GroupLen(src, at, g +% 1u64 == groups)
+  }
+  if (m > dst.len) { return E_SPACE }
+  for (g in 0u64 until groups) {
+    val at = from +% 4u64 *% g
+    val v = b64Group(src, at, g +% 1u64 == groups)
+    val k = b64GroupLen(src, at, g +% 1u64 == groups)
+    wr8(dst, 3u64 *% g, (v >> 16u32).toU64())
+    if (k >= 2u64) { wr8(dst, 3u64 *% g +% 1u64, ((v >> 8u32) & 255u32).toU64()) }
+    if (k == 3u64) { wr8(dst, 3u64 *% g +% 2u64, (v & 255u32).toU64()) }
+  }
+  m
+}

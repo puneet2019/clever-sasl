@@ -1,0 +1,3 @@
+saslprep.clvr prepVerdict 1
+scram.clvr proofOut 1
+kdf/hash/hmac.clvr tagEq32 1

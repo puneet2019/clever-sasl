@@ -1,0 +1,1184 @@
+# Negative and boundary cases for the client's handling of server-first and server-final messages.
+# Format: '#' comment lines; records separated by a blank line; each record is 'key = value' lines (split at the FIRST '=', strip spaces).
+# Every record is a point in the RFC 7677 section 3 exchange (user 'user', password 'pencil', client nonce rOprNGfwEbeRWgbNEkqO, gs2 'n,,') where
+# the message under test replaces the genuine one.
+# Fields:
+#   step            'server-first' (message under test is server_first) or 'server-final' (server_first is the genuine one; the message under test is server_final)
+#   expect          'refuse' (the client reports failure and sends/accepts nothing further) or 'ok' (the message is accepted)
+#   reason          the refusal class (empty for ok). One reason per record; the records are built so that only one rule applies.
+#   basis           RFC (the wording of the standard) or policy (the grammar admits it; refusing is our choice, with the reason in note)
+#   rfc             the RFC section and the wording relied on
+#   server_first_hex, server_final_hex   used instead of the text field when the message holds a byte outside printable ASCII or starts or ends with a space (the record format strips spaces)
+#   server_signature_b64  the genuine signature the client computed (server-final records)
+# Reasons: empty-message, bad-syntax, mandatory-extension, attribute-order, missing-attribute, nonce-prefix, nonce-no-server-part,
+#   nonce-not-printable, salt-base64, salt-empty, iteration-syntax, iteration-overflow, server-error, signature-base64, signature-length, signature-mismatch.
+# README.md holds the reference parser that gives these reasons and the check that every record agrees with it.
+
+name = sf-nonce-unrelated
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = nonce-prefix
+basis = RFC
+rfc = RFC 5802 section 5.1 'r': 'The client MUST verify that the initial part of the nonce used in subsequent messages is the same as the nonce it initially specified.'
+
+name = sf-nonce-equals-client
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = nonce-no-server-part
+basis = policy
+rfc = RFC 5802 section 7 grammar: nonce = 'r=' c-nonce [s-nonce]; the server part is optional there
+note = the prefix rule is met, the server part is empty; refused so that a server that echoes the client nonce adds no freshness
+
+name = sf-nonce-case-differs
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=RoPRngFWeBErwGBneKQo%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = nonce-prefix
+basis = RFC
+rfc = RFC 5802 section 5.1 'r'
+note = prefix compared byte for byte
+
+name = sf-nonce-shorter-than-client
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkq,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = nonce-prefix
+basis = RFC
+rfc = RFC 5802 section 5.1 'r'
+
+name = sf-nonce-prefix-in-middle
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=QrOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = nonce-prefix
+basis = RFC
+rfc = RFC 5802 section 5.1 'r'
+note = client nonce present but not at the start
+
+name = sf-nonce-empty
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = nonce-prefix
+basis = RFC
+rfc = RFC 5802 section 5.1 'r'
+
+name = sf-nonce-has-space
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0 x,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = nonce-not-printable
+basis = RFC
+rfc = RFC 5802 section 7: printable = %x21-2B / %x2D-7E
+note = space is U+0020, outside printable
+
+name = sf-nonce-has-del
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first_hex = 723d724f70724e476677456265525767624e456b714f25687659447057556132526154434166757846496c6a29684e6c46246b307f2c733d5732325a614a30534e5937736f457355456a623667513d3d2c693d34303936
+expect = refuse
+reason = nonce-not-printable
+basis = RFC
+rfc = RFC 5802 section 7: printable = %x21-2B / %x2D-7E
+
+name = sf-nonce-has-nonascii
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first_hex = 723d724f70724e476677456265525767624e456b714f25687659447057556132526154434166757846496c6a29684e6c46246b30c3a92c733d5732325a614a30534e5937736f457355456a623667513d3d2c693d34303936
+expect = refuse
+reason = nonce-not-printable
+basis = RFC
+rfc = RFC 5802 section 7: printable
+
+name = sf-salt-illegal-char
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22Z!J0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = salt-base64
+basis = RFC
+rfc = RFC 5802 section 7: base64-char = ALPHA / DIGIT / '/' / '+'
+
+name = sf-salt-missing-padding
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ,i=4096
+expect = refuse
+reason = salt-base64
+basis = RFC
+rfc = RFC 5802 section 7: base64 = *base64-4 [base64-3 / base64-2]; 22 characters match none
+
+name = sf-salt-short-padding
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ=,i=4096
+expect = refuse
+reason = salt-base64
+basis = RFC
+rfc = RFC 5802 section 7: base64-3 has three characters before one '='
+
+name = sf-salt-padding-in-middle
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22Z=J0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = salt-base64
+basis = RFC
+rfc = RFC 5802 section 7: '=' only at the end
+
+name = sf-salt-length-not-multiple-of-4
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ===,i=4096
+expect = refuse
+reason = salt-base64
+basis = RFC
+rfc = RFC 5802 section 7: base64
+
+name = sf-salt-urlsafe-alphabet
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6-Q==,i=4096
+expect = refuse
+reason = salt-base64
+basis = RFC
+rfc = RFC 5802 section 7: base64-char has '+' and '/', not '-' and '_'
+
+name = sf-salt-empty
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=,i=4096
+expect = refuse
+reason = salt-empty
+basis = RFC
+rfc = RFC 5802 section 7: salt = 's=' base64, and base64 may be empty, so the grammar admits it; verified erratum 2652 to section 9: 'implementations are RECOMMENDED to reject salt values shorter than 2 characters'
+note = refused as the erratum recommends: a zero-length salt makes PBKDF2 input depend on the password alone
+
+name = sf-iter-zero
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=0
+expect = refuse
+reason = iteration-syntax
+basis = RFC
+rfc = RFC 5802 section 7: posit-number = %x31-39 *DIGIT
+
+name = sf-iter-nonnumeric
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=abc
+expect = refuse
+reason = iteration-syntax
+basis = RFC
+rfc = RFC 5802 section 7: posit-number
+
+name = sf-iter-empty
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=
+expect = refuse
+reason = iteration-syntax
+basis = RFC
+rfc = RFC 5802 section 7: posit-number
+
+name = sf-iter-leading-zero
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=04096
+expect = refuse
+reason = iteration-syntax
+basis = RFC
+rfc = RFC 5802 section 7: posit-number starts with %x31-39, so no leading zero
+
+name = sf-iter-negative
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=-1
+expect = refuse
+reason = iteration-syntax
+basis = RFC
+rfc = RFC 5802 section 7: posit-number
+
+name = sf-iter-plus-sign
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=+4096
+expect = refuse
+reason = iteration-syntax
+basis = RFC
+rfc = RFC 5802 section 7: posit-number
+
+name = sf-iter-decimal-point
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096.0
+expect = refuse
+reason = iteration-syntax
+basis = RFC
+rfc = RFC 5802 section 7: posit-number
+
+name = sf-iter-trailing-space
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first_hex = 723d724f70724e476677456265525767624e456b714f25687659447057556132526154434166757846496c6a29684e6c46246b302c733d5732325a614a30534e5937736f457355456a623667513d3d2c693d3430393620
+expect = refuse
+reason = iteration-syntax
+basis = RFC
+rfc = RFC 5802 section 7: posit-number
+
+name = sf-iter-2pow31
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=2147483648
+expect = refuse
+reason = iteration-overflow
+basis = policy
+rfc = RFC 5802 section 7 allows any length of digits
+note = refused because the count does not fit a signed 32-bit integer; this cap is ours (libpq and pgjdbc read an int)
+
+name = sf-iter-2pow32
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4294967296
+expect = refuse
+reason = iteration-overflow
+basis = policy
+rfc = RFC 5802 section 7
+note = does not fit 32 bits at all
+
+name = sf-iter-20-digits
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=99999999999999999999
+expect = refuse
+reason = iteration-overflow
+basis = policy
+rfc = RFC 5802 section 7
+
+name = sf-m-first
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = m=ext,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = mandatory-extension
+basis = RFC
+rfc = RFC 5802 section 5.1 'm': 'its presence in a client or a server message MUST cause authentication failure when the attribute is parsed by the other end'
+
+name = sf-m-last
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,m=ext
+expect = refuse
+reason = mandatory-extension
+basis = RFC
+rfc = RFC 5802 section 5.1 'm' (the grammar places m= first, but an m= anywhere is refused)
+
+name = sf-order-s-first
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = s=W22ZaJ0SNY7soEsUEjb6gQ==,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,i=4096
+expect = refuse
+reason = attribute-order
+basis = RFC
+rfc = RFC 5802 section 7: server-first-message = [reserved-mext ','] nonce ',' salt ',' iteration-count
+
+name = sf-order-i-before-s
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,i=4096,s=W22ZaJ0SNY7soEsUEjb6gQ==
+expect = refuse
+reason = attribute-order
+basis = RFC
+rfc = RFC 5802 section 7
+
+name = sf-order-ext-first
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = x=ignored,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = attribute-order
+basis = RFC
+rfc = RFC 5802 section 7: extensions come last
+
+name = sf-missing-i
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==
+expect = refuse
+reason = missing-attribute
+basis = RFC
+rfc = RFC 5802 section 5.1 'i': 'MUST be sent by the server along with the user's salt'
+
+name = sf-missing-s
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,i=4096
+expect = refuse
+reason = missing-attribute
+basis = RFC
+rfc = RFC 5802 section 7
+
+name = sf-missing-r
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = missing-attribute
+basis = RFC
+rfc = RFC 5802 section 7
+
+name = sf-ext-bad-name
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,xx=1
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = RFC 5802 section 7: attr-val = ALPHA '=' value; one letter
+
+name = sf-ext-no-value
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,x=
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = RFC 5802 section 7: value = 1*value-char
+
+name = sf-trailing-comma
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = RFC 5802 section 7: no empty attribute
+
+name = sf-double-comma
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = RFC 5802 section 7
+
+name = sf-leading-space
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first_hex = 20723d724f70724e476677456265525767624e456b714f25687659447057556132526154434166757846496c6a29684e6c46246b302c733d5732325a614a30534e5937736f457355456a623667513d3d2c693d34303936
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = RFC 5802 section 7: attributes start with a letter
+
+name = sf-empty
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first =
+expect = refuse
+reason = empty-message
+basis = RFC
+rfc = RFC 5802 section 7: server-first-message needs r, s and i
+
+name = sf-truncated-after-nonce
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+expect = refuse
+reason = missing-attribute
+basis = RFC
+rfc = truncation of server-first after the nonce
+
+name = sf-truncated-in-nonce-key
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = truncation inside the first attribute name
+
+name = sf-truncated-mid-salt
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0S
+expect = refuse
+reason = missing-attribute
+basis = RFC
+rfc = truncation inside the salt: still valid base64 here, but i= is missing
+
+name = sf-truncated-before-i-value
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=
+expect = refuse
+reason = iteration-syntax
+basis = RFC
+rfc = truncation after 'i='
+
+name = sf-truncated-in-i-value
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4
+expect = ok
+reason =
+basis = policy
+rfc = syntax cannot detect a cut inside the last number: i=4 parses
+note = a truncated count is caught only by an iteration floor (policy) or by the final signature
+
+name = sfin-wrong-sig-first-bit
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=67riTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+expect = refuse
+reason = signature-mismatch
+basis = RFC
+rfc = RFC 5802 section 5.1 'v' and RFC 5802 section 3: the client authenticates the server by comparing ServerSignature
+note = bit 0 of byte 0 flipped
+
+name = sfin-wrong-sig-last-bit
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95O4=
+expect = refuse
+reason = signature-mismatch
+basis = RFC
+rfc = RFC 5802 section 3
+note = bit 7 of byte 31 flipped
+
+name = sfin-wrong-sig-middle-bit
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23WpRR/wtup+mMBUZUn/dB5nLTJRsjl95G4=
+expect = refuse
+reason = signature-mismatch
+basis = RFC
+rfc = RFC 5802 section 3
+note = bit 3 of byte 16 flipped
+
+name = sfin-sig-31-bytes
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95A==
+expect = refuse
+reason = signature-length
+basis = RFC
+rfc = RFC 5802 section 3: ServerSignature is a hash output (32 bytes for SHA-256)
+
+name = sfin-sig-33-bytes
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4A
+expect = refuse
+reason = signature-length
+basis = RFC
+rfc = RFC 5802 section 3
+
+name = sfin-sig-short-b64
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi
+expect = refuse
+reason = signature-length
+basis = RFC
+rfc = RFC 5802 section 3
+note = valid base64 of 6 bytes
+
+name = sfin-sig-truncated-no-padding
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4
+expect = refuse
+reason = signature-base64
+basis = RFC
+rfc = RFC 5802 section 7: base64
+note = final '=' cut off
+
+name = sfin-sig-truncated-two-chars
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G
+expect = refuse
+reason = signature-base64
+basis = RFC
+rfc = RFC 5802 section 7: base64
+note = 42 characters
+
+name = sfin-sig-illegal-char
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23!pRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+expect = refuse
+reason = signature-base64
+basis = RFC
+rfc = RFC 5802 section 7: base64-char
+
+name = sfin-sig-trailing-newline
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final_hex = 763d36727269545242693233577052522f777475702b6d4d68555a556e2f6442356e4c544a52736a6c393547343d0a
+expect = refuse
+reason = signature-base64
+basis = RFC
+rfc = RFC 5802 section 7: base64
+note = a line ending is not part of the message
+
+name = sfin-v-empty
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = RFC 5802 section 7: attr-val = ALPHA '=' value, value = 1*value-char
+
+name = sfin-v-no-equals
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = truncation after 'v'
+
+name = sfin-empty
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final =
+expect = refuse
+reason = empty-message
+basis = RFC
+rfc = RFC 5802 section 7: server-final-message = (server-error / verifier)
+
+name = sfin-first-attr-unknown
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = x=1,v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+expect = refuse
+reason = missing-attribute
+basis = RFC
+rfc = RFC 5802 section 7: verifier or server-error comes first, extensions after
+
+name = sfin-e-invalid-encoding
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=invalid-encoding
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'invalid-encoding'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-extensions-not-supported
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=extensions-not-supported
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'extensions-not-supported'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-invalid-proof
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=invalid-proof
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'invalid-proof'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-channel-bindings-dont-match
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=channel-bindings-dont-match
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'channel-bindings-dont-match'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-server-does-support-channel-binding
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=server-does-support-channel-binding
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'server-does-support-channel-binding'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-channel-binding-not-supported
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=channel-binding-not-supported
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'channel-binding-not-supported'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-unsupported-channel-binding-type
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=unsupported-channel-binding-type
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'unsupported-channel-binding-type'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-unknown-user
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=unknown-user
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'unknown-user'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-invalid-username-encoding
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=invalid-username-encoding
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'invalid-username-encoding'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-no-resources
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=no-resources
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'no-resources'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-other-error
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=other-error
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value 'other-error'
+note = the value is diagnostic only; every e= is a failure
+
+name = sfin-e-extension-value
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=some-extension-error
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value-ext = value; 'Unrecognized errors should be treated as other-error'
+
+name = sfin-e-with-extra-attr
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=invalid-proof,x=1
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-final-message = (server-error / verifier) [',' extensions]
+
+name = sfin-v-then-e
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=,e=other-error
+expect = refuse
+reason = server-error
+basis = policy
+rfc = RFC 5802 section 5.1 'e': 'If the server-final-message is sent on authentication failure, then the e attribute MUST be included'
+note = a signature followed by an error is treated as failure; the grammar would call e= here an extension
+
+name = sfin-m-after-v
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=,m=1
+expect = refuse
+reason = mandatory-extension
+basis = RFC
+rfc = RFC 5802 section 5.1 'm': 'its presence in a client or a server message MUST cause authentication failure when the attribute is parsed by the other end'
+note = the genuine signature followed by m=1: the mandatory extension fails the exchange although v= matches
+
+name = sfin-m-first
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = m=1,v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+expect = refuse
+reason = mandatory-extension
+basis = RFC
+rfc = RFC 5802 section 5.1 'm': 'its presence in a client or a server message MUST cause authentication failure when the attribute is parsed by the other end'
+note = m= before v=: refused as a mandatory extension, not as a missing v=
+
+name = sfin-e-then-m
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=other-error,m=1
+expect = refuse
+reason = mandatory-extension
+basis = RFC
+rfc = RFC 5802 section 5.1 'm': 'its presence in a client or a server message MUST cause authentication failure when the attribute is parsed by the other end'
+note = an error value followed by m=1: the message is refused for the extension and the error is not interpreted
+
+name = sfin-v-with-unknown-ext
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=,x=1
+expect = ok
+reason =
+basis = RFC
+rfc = RFC 5802 section 7: server-final-message = (server-error / verifier) [',' extensions]; section 5.1 'Unknown optional extensions MUST be ignored upon receipt'
+
+name = sfin-v-ok
+source = hand-written from RFC; checked by the reference parser in README.md
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+expect = ok
+reason =
+basis = RFC
+rfc = RFC 7677 section 3 server-final
+
+name = sf-iter-below-floor
+source = hand-written from RFC and docs/DESIGN.md; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4095
+iteration_floor = 4096
+iteration_cap = 100000
+expect = refuse
+reason = iteration-below-floor
+basis = policy
+rfc = RFC 5802 section 7: iteration-count = 'i=' posit-number admits 4095; RFC 7677 section 3: 'SHOULD be at least 4096' binds the server announcing it; the floor is a caller parameter (iter_min of sasl_scram_init)
+note = the caller's floor for this record is 4096 (iteration_floor), one above the count; the grammar admits it and refusing is the client's choice. Refused before any password work. The default floor is 1, under which this message is accepted
+
+name = sf-iter-above-cap
+source = hand-written from RFC and docs/DESIGN.md; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=100001
+iteration_floor = 4096
+iteration_cap = 100000
+expect = refuse
+reason = iteration-above-cap
+basis = policy
+rfc = RFC 5802 section 7: iteration-count admits any number of digits; RFC 5802 section 9: 'A hostile server can perform a computational denial-of-service attack on clients by sending a big iteration count value'; the cap is a caller parameter (iter_max of sasl_scram_init)
+note = the caller's cap for this record is 100000 (iteration_cap), one below the count (the value pgjdbc and postgres-protocol use). The count fits 31 bits, so it is not iteration-overflow. Refused before any password work. With the default cap of 10,000,000 it is accepted
+
+name = sf-salt-nonzero-pad-bits
+source = hand-written from RFC and docs/DESIGN.md; checked by the reference parser in README.md
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AB==,i=4096
+expect = refuse
+reason = salt-base64
+basis = policy
+rfc = RFC 5802 section 2.1: 'The use of base64 in SCRAM is restricted to the canonical form with no whitespace.'; RFC 4648 section 3.5: decoders MAY reject non-zero pad bits and the referring specification may mandate it
+note = AB== decodes to the single octet 00 but the canonical encoding of 00 is AA==: the last four bits of 'B' are non-zero pad bits. The grammar (s=base64) admits it and lenient decoders (Python, libpq's pg_b64_decode) accept it; this library refuses it, a decision taken from 'canonical form' (so basis = policy). The decoded length is 1 octet and the text is 4 characters, so no length rule applies and only the canonical-form rule fires

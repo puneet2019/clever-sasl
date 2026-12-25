@@ -1,0 +1,9 @@
+[package]
+name = "refusals"
+
+[deps]
+sasl = { path = "../.." }
+
+[[bin]]
+name = "refusals"
+entry = "main.clvr"

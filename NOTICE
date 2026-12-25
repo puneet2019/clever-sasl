@@ -1,0 +1,25 @@
+clever-sasl, a SCRAM-SHA-256 client and ASCII SASLprep for CleverLang (package `sasl`)
+
+Licensed under the Apache License, Version 2.0, with LLVM Exceptions
+(SPDX: Apache-2.0 WITH LLVM-exception). See LICENSE. The license applies to every
+version of this repository, including every commit made before LICENSE was added.
+
+Third-party material
+--------------------
+The guarded byte access of src/layout.clvr (rd8, wr8, bytesEq, copyIn) is clever-x509's:
+  github.com/cleverlang/clever-libs, crypto/x509/src/layout.clvr, commit bad5ac5e
+  (Apache-2.0 WITH LLVM-exception; Copyright 2026 betterclever).
+The base64 digit functions of src/b64.clvr (b64Enc, b64Dec) and the laws b64_dec_enc,
+b64_enc_dec and b64_alphabet_rfc4648 of src/laws.clvr are clever-utf8's, with the URL-safe
+alphabet removed:
+  github.com/cleverlang/clever-libs, formats/utf8/src/base64.clvr and
+  formats/utf8/src/laws.clvr, commit bad5ac5e
+  (Apache-2.0 WITH LLVM-exception; Copyright 2026 betterclever).
+The tool scripts tools/clever.sh, tools/heavy.sh and tools/prove.sh are clever-libs' (tools/heavy.sh
+and tools/prove.sh unchanged), and tools/dist.sh is adapted from its dist.sh:
+  github.com/cleverlang/clever-libs, codecs/zstd/tools/, commit bad5ac5e
+  (Apache-2.0 WITH LLVM-exception; Copyright 2026 betterclever).
+RFC 7677 and RFC 4013 test vector excerpts (IETF Trust): the record rfc7677-section3 of
+  tests/vectors/scram_exchanges.tv, its messages as copied into tests/refusals/main.clvr, and
+  the records rfc4013-ex1 .. rfc4013-ex7 of tests/vectors/saslprep.tv (used by the test suite
+  only).

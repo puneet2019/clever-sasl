@@ -1,0 +1,275 @@
+# clever-sasl's own records, beyond tests/vectors/.
+# Format as tests/vectors/README.md. Exchange records have the fields of scram_exchanges.tv and two more:
+#   flags         raw: sasl_scram_init with SCRAM_RAW_PASSWORD; the PBKDF2 input is password_utf8 itself
+#   strict_error  the code sasl_scram_start returns for this password without the flag
+# Negative records have the fields of scram_negative.tv; gs2_header and cbind_data, when not 'n,,', are the
+# client's header and channel-binding data, and server_signature_b64 is the genuine signature for them. Two
+# reasons beyond that file's: downgrade (E_DOWNGRADE) and salt-too-long (E_SALT).
+# Every derived value was computed by Python 3.9.6 (hashlib, hmac, base64; python3 -I) and by the openssl 3.5.10
+# command line (kdf PBKDF2, mac HMAC, dgst -sha256, base64), which agree on every one; the salt records' lengths
+# and canonical form too. Expectations are hand-written from the RFC text.
+
+name = raw-tab
+source = python+openssl
+flags = raw
+strict_error = E_PREP_PROHIBITED
+entropy = 000102030405060708090a0b0c0d0e0f1011
+user = user
+user_wire = user
+password_utf8 = 70656e0963696c
+password_prepared = 70656e0963696c
+gs2_header = n,,
+cbind_data =
+client_nonce = AAECAwQFBgcICQoLDA0ODxAR
+server_nonce = AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+salt = a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+salt_b64 = oKGio6SlpqeoqaqrrK2urw==
+iterations = 4096
+client_first_bare = n=user,r=AAECAwQFBgcICQoLDA0ODxAR
+client_first = n,,n=user,r=AAECAwQFBgcICQoLDA0ODxAR
+server_first = r=AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=oKGio6SlpqeoqaqrrK2urw==,i=4096
+client_final_without_proof = c=biws,r=AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+auth_message = n=user,r=AAECAwQFBgcICQoLDA0ODxAR,r=AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=oKGio6SlpqeoqaqrrK2urw==,i=4096,c=biws,r=AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+client_proof_b64 = zHND47VeLXm3AfneEVrasS39RhOijMx7EozABYbwIhM=
+client_proof = cc7343e3b55e2d79b701f9de115adab12dfd4613a28ccc7b128cc00586f02213
+client_final = c=biws,r=AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=zHND47VeLXm3AfneEVrasS39RhOijMx7EozABYbwIhM=
+server_signature_b64 = byvNV8iGIONyWblReLRKVkWO34fL2+Xk5qdqp1v930A=
+server_signature = 6f2bcd57c88620e37259b95178b44a56458edf87cbdbe5e4e6a76aa75bfddf40
+server_final = v=byvNV8iGIONyWblReLRKVkWO34fL2+Xk5qdqp1v930A=
+salted_password = b623b24e01f32f22f2f7b004d59c35fc5d3dddd9fbda32dcb365f2b6b6949123
+client_key = 02328ad7be9a979ee537346feec919fd7afa0f119899ca9daf4bf231e51cd24b
+stored_key = 6131e388b5e80ddae01409e4911a660728c90d451c2a94f359ff3e4ea83b4635
+client_signature = ce41c9340bc4bae75236cdb1ff93c34c570749023a1506e6bdc7323463ecf058
+server_key = e74cee391ecef0ba2affa2b8de43b75b209b28a90c4869844b528476501c25e3
+derived_source = python+openssl
+note = a tab in the password: SASLprep prohibits it (C.2.1); released PostgreSQL's pg_saslprep refuses and libpq hashes the raw bytes
+
+name = raw-ff
+source = python+openssl
+flags = raw
+strict_error = E_PREP_NON_ASCII
+entropy = 000102030405060708090a0b0c0d0e0f1011
+user = user
+user_wire = user
+password_utf8 = 70656eff63696c
+password_prepared = 70656eff63696c
+gs2_header = n,,
+cbind_data =
+client_nonce = AAECAwQFBgcICQoLDA0ODxAR
+server_nonce = AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+salt = a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+salt_b64 = oKGio6SlpqeoqaqrrK2urw==
+iterations = 4096
+client_first_bare = n=user,r=AAECAwQFBgcICQoLDA0ODxAR
+client_first = n,,n=user,r=AAECAwQFBgcICQoLDA0ODxAR
+server_first = r=AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=oKGio6SlpqeoqaqrrK2urw==,i=4096
+client_final_without_proof = c=biws,r=AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+auth_message = n=user,r=AAECAwQFBgcICQoLDA0ODxAR,r=AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=oKGio6SlpqeoqaqrrK2urw==,i=4096,c=biws,r=AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+client_proof_b64 = Av+Cysi4PTxrd3QhxC1x2cZOq3BGEn1WTYx8TqTwh6g=
+client_proof = 02ff82cac8b83d3c6b777421c42d71d9c64eab7046127d564d8c7c4ea4f087a8
+client_final = c=biws,r=AAECAwQFBgcICQoLDA0ODxAR%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=Av+Cysi4PTxrd3QhxC1x2cZOq3BGEn1WTYx8TqTwh6g=
+server_signature_b64 = eKDMtNPDoiQ7UarNMzbzs3SDP9hIdQo9Qin0TZUhDCg=
+server_signature = 78a0ccb4d3c3a2243b51aacd3336f3b374833fd848750a3d4229f44d95210c28
+server_final = v=eKDMtNPDoiQ7UarNMzbzs3SDP9hIdQo9Qin0TZUhDCg=
+salted_password = 0772d753b5f87eb6012ab809262ce7697e4de53bdd240ceaa091c012059b8ab3
+client_key = 1350d294d713d61dbd423644d57b344912c3bb70b5e6f3d1a97a2573afb963df
+stored_key = 3f5da64470d026cffa527f791bf015c88588e72fb9cdcdcdfb9472dac1bf6961
+client_signature = 11af505e1fabeb21d635426511564590d48d1000f3f48e87e4f6593d0b49e477
+server_key = 0685a532587119e6d2b8a1db9ed42977bb9b28f04f8573b80482a8db17de4141
+derived_source = python+openssl
+note = a byte 0xff (not UTF-8) in the password: pg_saslprep returns SASLPREP_INVALID_UTF8 and libpq hashes the raw bytes
+
+name = sf-nonce-last-char
+source = hand-written from RFC; signatures python+openssl
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqX%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+expect = refuse
+reason = nonce-prefix
+basis = RFC
+rfc = RFC 5802 section 5.1 'r': the server nonce starts with the client nonce
+note = only the last character of the client nonce differs (O to X), and a server part follows: catches a comparison one character short
+
+name = sf-nonce-has-nul
+source = hand-written from RFC; signatures python+openssl
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first_hex = 723d724f70724e476677456265525767624e456b714f2568765944007057556132526154434166757846496c6a29684e6c46246b302c733d5732325a614a30534e5937736f457355456a623667513d3d2c693d34303936
+expect = refuse
+reason = nonce-not-printable
+basis = RFC
+rfc = RFC 5802 section 7: printable = %x21-2B / %x2D-7E
+note = a NUL in the server part
+
+name = sf-ext-has-nul
+source = hand-written from RFC; signatures python+openssl
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first_hex = 723d724f70724e476677456265525767624e456b714f25687659447057556132526154434166757846496c6a29684e6c46246b302c733d5732325a614a30534e5937736f457355456a623667513d3d2c693d343039362c783d610062
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = RFC 5802 section 7: value-char = UTF8-char except NUL and ','
+note = a NUL in an extension after i=
+
+name = sfin-ext-has-nul
+source = hand-written from RFC; signatures python+openssl
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final_hex = 763d36727269545242693233577052522f777475702b6d4d68555a556e2f6442356e4c544a52736a6c393547343d2c783d610062
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = RFC 5802 section 7: value-char = UTF8-char except NUL and ','
+note = the genuine v= followed by an extension with a NUL
+
+name = sfin-e-empty
+source = hand-written from RFC; signatures python+openssl
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_final = e=
+expect = refuse
+reason = bad-syntax
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value = 1*value-char
+note = an e= with an empty value is malformed (RFC 5802 section 7: server-error-value is one or more value-chars)
+
+name = sfin-downgrade-y
+source = hand-written from RFC; signatures python+openssl
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = y,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = dI4KpiQJwBr1+V+K6U1dA6l6I4I9DUNXWND4pcpRU3U=
+server_final = e=server-does-support-channel-binding
+expect = refuse
+reason = downgrade
+basis = RFC
+rfc = RFC 5802 section 6: a client that sent 'y' and receives this error must fail; it shows a downgrade
+note = the client sent y,,
+
+name = sfin-downgrade-longer
+source = hand-written from RFC; signatures python+openssl
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = y,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = dI4KpiQJwBr1+V+K6U1dA6l6I4I9DUNXWND4pcpRU3U=
+server_final = e=server-does-support-channel-bindingX
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value
+note = after y,, but one character longer than the downgrade value: an ordinary server error
+
+name = sfin-downgrade-prefix
+source = hand-written from RFC; signatures python+openssl
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = y,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = dI4KpiQJwBr1+V+K6U1dA6l6I4I9DUNXWND4pcpRU3U=
+server_final = e=server-does-support-channel-bindin
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 7: server-error-value
+note = after y,, but one character shorter than the downgrade value: an ordinary server error
+
+name = sfin-downgrade-after-p
+source = hand-written from RFC; signatures python+openssl
+step = server-final
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = p=tls-server-end-point,,
+cbind_data = c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+server_signature_b64 = 1MkWIzDIy7YCh+awJHaoFdRUKdBNUCYM9K5JPhiu8b8=
+server_final = e=server-does-support-channel-binding
+expect = refuse
+reason = server-error
+basis = RFC
+rfc = RFC 5802 section 6: the downgrade value matters only after y
+note = the client sent p=tls-server-end-point,, with 32 bytes of binding data
+
+name = sf-salt-1024-bytes
+source = hand-written from RFC; signatures python+openssl
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3+bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ+mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusHIz9bd5Ovy+QAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/A==,i=4096
+expect = ok
+reason =
+basis = RFC
+rfc = none: the decoded salt is at most 1024 bytes, a limit of this library (docs/DESIGN.md, Limits)
+note = a canonical s= of 1368 characters, 1024 bytes
+
+name = sf-salt-1025-bytes
+source = hand-written from RFC; signatures python+openssl
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3+bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ+mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusHIz9bd5Ovy+QAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AM=,i=4096
+expect = refuse
+reason = salt-too-long
+basis = policy
+rfc = none: the decoded salt is at most 1024 bytes, a limit of this library (docs/DESIGN.md, Limits)
+note = a canonical s= of 1368 characters, 1025 bytes; refused from its length and padding, before decoding
+
+name = sf-salt-1026-bytes
+source = hand-written from RFC; signatures python+openssl
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3+bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ+mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusHIz9bd5Ovy+QAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMK,i=4096
+expect = refuse
+reason = salt-too-long
+basis = policy
+rfc = none: the decoded salt is at most 1024 bytes, a limit of this library (docs/DESIGN.md, Limits)
+note = a canonical s= of 1368 characters, 1026 bytes; refused from its length and padding, before decoding
+
+name = sf-salt-1029-bytes
+source = hand-written from RFC; signatures python+openssl
+step = server-first
+password = pencil
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+gs2_header = n,,
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikwNz5FTFNaYWhvdn2Ei5KZoKeutbzDytHY3+bt9PsCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ+mrbS7wsnQ197l7PP6AQgPFh0kKzI5QEdOVVxjanF4f4aNlJuiqbC3vsXM09rh6O/2/QQLEhkgJy41PENKUVhfZm10e4KJkJeepayzusHIz9bd5Ovy+QAHDhUcIyoxOD9GTVRbYmlwd36FjJOaoaivtr3Ey9LZ4Ofu9fwDChEYHyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fj/Bg0UGyIpMDc+RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N/m7fT7AgkQFx4lLDM6QUhPVl1ka3J5gIeOlZyjqrG4v8bN1Nvi6fD3/gUMExohKC82PURLUllgZ251fIOKkZifpq20u8LJ0Nfe5ezz+gEIDxYdJCsyOUBHTlVcY2pxeH+GjZSboqmwt77FzNPa4ejv9v0ECxIZICcuNTxDSlFYX2ZtdHuCiZCXnqWss7rByM/W3eTr8vkABw4VHCMqMTg/Rk1UW2JpcHd+hYyTmqGor7a9xMvS2eDn7vX8AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgf,i=4096
+expect = refuse
+reason = salt-too-long
+basis = policy
+rfc = none: the decoded salt is at most 1024 bytes, a limit of this library (docs/DESIGN.md, Limits)
+note = a canonical s= of 1372 characters, 1029 bytes; refused from its length and padding, before decoding

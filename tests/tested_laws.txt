@@ -1,0 +1,10 @@
+# Laws that are tested, not proven (tests/run.sh runs `clever test` on each).
+# FILE LAW (the reason it is not proven); docs/DESIGN.md, "What is proven".
+src/laws.clvr nonce_accepts_extension (unbounded Bytes; nonce_must_extend's vacuity witness)
+src/laws.clvr server_final_needs_phase_final (runs the export on any message; unbounded Bytes)
+src/laws.clvr server_first_needs_phase_first (runs the export on any message; unbounded Bytes)
+src/laws.clvr b64_buffer_roundtrip (whole buffers: unbounded Bytes; the group laws are bv)
+src/laws.clvr b64_buffer_canonical (whole buffers: unbounded Bytes; the group laws are bv)
+src/laws.clvr prep_verdict_spec (a password of any length: unbounded Bytes)
+src/laws.clvr saslprep_ascii_identity (unbounded Bytes; prep_class_secret is per byte)
+src/laws.clvr user_escape_roundtrip (unbounded Bytes; runs writeUser and reads it back)

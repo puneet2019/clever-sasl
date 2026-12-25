@@ -1,0 +1,2400 @@
+package refusals
+
+// Every refusal of docs/DESIGN.md, "Results and refusals", one check per row, through the
+// exports: the call gets arguments that break exactly that row's rule, and must return the
+// row's code, leave every output (filled with 0xA5 before) unchanged, ev too unless the code
+// is E_SERVER or E_DOWNGRADE, and leave the exchange as the row says. Every code but E_SPACE
+// ends the exchange: sasl_scram_error returns it, sasl_scram_verified is false, ks reads back
+// as zeros, every later call gives E_STATE. Beside each length or range row, the same call at
+// the limit is accepted (expected values the table's): entropy of 18 and 64 bytes, a user of
+// 255 bytes, a cb_name of 32 characters, cb_data of 64 bytes, a server-first of 2048 bytes,
+// a server-final of 512, a combined nonce of 1024 characters, a salt of 1024 bytes (1025 and
+// 1026 bytes, both 1368 characters, and 1372 characters refused), an iteration count equal to
+// the floor and to the cap (a cap of 4096: no count near 2^31 - 1 can be run). Where one call
+// breaks two rules, the first in docs/DESIGN.md's order decides: entropy, user length,
+// password length, gs2, cb_name and cb_data; then the user's SASLprep verdict, the password's,
+// cb_name's characters; then out's space. One combined case per adjacent pair is checked (a
+// bad user with a bad password gives the user's code; a short out with a bad password gives
+// the password's).
+//
+// E_SPACE, on RFC 7677's exchange (tests/vectors/scram_exchanges.tv, rfc7677-section3, copied
+// in): start and server-first are each called first with out one byte short. Each must give
+// E_SPACE with st, pb and ks byte for byte as before the call (snapshots compared), then with
+// a large enough out give the record's client-first and client-final; server-final then gives
+// 0 and sasl_scram_verified is true.
+//
+// A state that sasl_scram_init did not make (no magic): zeroed memory, and st, pb and ks filled
+// with 0xA5. Every step gives E_STATE and writes nothing: st, pb, ks, out and ev are byte for
+// byte as before; sasl_scram_verified is false and sasl_scram_error gives E_STATE. Only
+// sasl_scram_init and sasl_scram_wipe write such memory.
+//
+// sasl_saslprep, in its order (flag, then the verdict, then the space): an unknown flag with a
+// short out gives E_ARG; a control byte with a short out E_PREP_PROHIBITED; printable ASCII
+// with out one byte shorter than sasl_saslprep_out_max(n) E_SPACE; each with out unchanged.
+//
+// nonce-mutations: the server nonce check through the export, case by case. Two accepted
+// exchanges are the bases: RFC 7677's (client nonce of 20 characters, combined nonce s of 50)
+// and one at the edges (sasl_scram_start with the 64 bytes 0x00..0x3F: an 88-character client
+// nonce c, s = c followed by "x", and RFC 7677's s= and i=). Each case is a fresh exchange
+// whose server-first is the base's with s replaced and the rest unchanged. Refused with
+// E_NONCE, out unchanged and verified false, must be (c is the client nonce, s the base's
+// combined nonce):
+//   - for each i below c's length: s with s[i] changed to the next printable character
+//     (0x21-0x7E without ",", cyclic); s with s[i] removed; s with that character inserted
+//     before s[i];
+//   - for each i below s's length and each b of 0x00, 0x20, 0x7F, 0x80, 0xFF: s with s[i] = b;
+//     and s with b appended;
+//   - s cut to each length from 0 to c's length;
+//   - s extended with printable characters to 1025.
+// Accepted (a length), as controls that a check refusing everything fails: s itself; s with
+// each character after c's length changed to the next printable one; s extended to 1024.
+//
+// Also: calls out of order (server-final before server-first, start twice, any call after
+// success or failure), each with sasl_scram_verified false after it; a server-final whose
+// v= is well formed and wrong, after which verified is false; sasl_scram_wipe;
+// sasl_scram_state_size against the abi.h numbers. Expected values are the table's, never the
+// library's.
+//
+//   refusals    (run from the package root)
+//
+// It prints `FAIL <row>` per failed check and a last line `N checks, F failed`, and exits 1
+// if any check fails.
+
+import sasl.*
+
+const NONE: U64 = 0xFFFF_FFFF_FFFF_FFFFu64
+const A5W: U64 = 0xA5A5_A5A5_A5A5_A5A5u64
+const OUTBIG: U64 = 1212u64
+const OUTBUF: U64 = 1400u64
+const PH_FAIL_WORD: U64 = 1u64
+const ERR_WORD: U64 = 2u64
+
+data Tally(val pass: U64, val fail: U64)
+
+// One check: counts it, and prints `FAIL <row>` if it did not hold.
+fun Tally.check(&mut this, out: &mut Out, row: &Bytes, cond: Bool) {
+  if (cond) {
+    this = this.copy(pass = this.pass + 1u64)
+  } else {
+    this = this.copy(fail = this.fail + 1u64)
+    out.write(b"FAIL ")
+    out.println(row)
+  }
+}
+
+fun cat(a: &Bytes, b: &Bytes): Bytes {
+  var o = Bytes()
+  o.append(a)
+  o.append(b)
+  o
+}
+
+fun cat3(a: &Bytes, b: &Bytes, c: &Bytes): Bytes {
+  var o = Bytes()
+  o.append(a)
+  o.append(b)
+  o.append(c)
+  o
+}
+
+fun same(a: &Bytes, b: &Bytes): Bool = a == b
+
+fun allOf(b: &Bytes, v: U8): Bool {
+  for (i in 0u64 until b.len) { if (b[i] != v) { return false } }
+  true
+}
+
+fun subBytes(b: &Bytes, at: U64, n: U64): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until n) { o.push(b[at + i]) }
+  o
+}
+
+// n copies of the byte v.
+fun rep(v: U8, n: U64): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until n) { o.push(v) }
+  o
+}
+
+// n bytes, byte i being (mul * i + add) mod 256.
+fun pat(n: U64, mul: U64, add: U64): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until n) { o.push((mul * i + add).truncU8()) }
+  o
+}
+
+fun canary(n: U64): Bytes {
+  var b = Bytes.zeros(n)
+  b.fill(0xA5u8)
+  b
+}
+
+// ---- base64 (the harness's own: RFC 4648 §4) ------------------------------------------------
+
+fun b64Char(v: U8): U8 {
+  if (v < 26u8) { return 65u8 + v }
+  if (v < 52u8) { return 71u8 + v }
+  if (v < 62u8) { return v - 4u8 }
+  if (v == 62u8) { 43u8 } else { 47u8 }
+}
+
+fun b64(b: &Bytes): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until b.len / 3u64) {
+    val at = 3u64 * i
+    val n = (b[at].toU32() << 16) | (b[at + 1u64].toU32() << 8) | b[at + 2u64].toU32()
+    o.push(b64Char(((n >> 18) & 63u32).truncU8()))
+    o.push(b64Char(((n >> 12) & 63u32).truncU8()))
+    o.push(b64Char(((n >> 6) & 63u32).truncU8()))
+    o.push(b64Char((n & 63u32).truncU8()))
+  }
+  val at = 3u64 * (b.len / 3u64)
+  if (b.len - at == 1u64) {
+    val n = b[at].toU32() << 16
+    o.push(b64Char(((n >> 18) & 63u32).truncU8()))
+    o.push(b64Char(((n >> 12) & 63u32).truncU8()))
+    o.append(b"==")
+  } else if (b.len - at == 2u64) {
+    val n = (b[at].toU32() << 16) | (b[at + 1u64].toU32() << 8)
+    o.push(b64Char(((n >> 18) & 63u32).truncU8()))
+    o.push(b64Char(((n >> 12) & 63u32).truncU8()))
+    o.push(b64Char(((n >> 6) & 63u32).truncU8()))
+    o.append(b"=")
+  }
+  o
+}
+
+// ---- state buffers and views ----------------------------------------------------------------
+
+fun newSt(): Array<U64, 32> = [A5W; 32]
+
+fun newPb(): Array<U8, 4224> = [0xA5u8; 4224]
+
+fun newKs(): Array<Secret<U8>, 128> = [0xA5; 128]
+
+fun newEv(): Array<U64, 2> = [A5W; 2]
+
+fun ksNonzero(ks: &Array<Secret<U8>, 128>, from: U64, to: U64): U64 {
+  var n = 0u64
+  for (i in from until to) { if (declassify(ks[i]) != 0u8) { n = n + 1u64 } }
+  n
+}
+
+fun ksBytes(ks: &Array<Secret<U8>, 128>): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until 128u64) { o.push(declassify(ks[i])) }
+  o
+}
+
+fun revealN(a: &Slice<Secret<U8>>, n: U64): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until n) { o.push(declassify(a[i])) }
+  o
+}
+
+fun wordsZero(st: &Array<U64, 32>, from: U64, to: U64): Bool {
+  for (i in from until to) { if (st[i] != 0u64) { return false } }
+  true
+}
+
+// st equal to snap in every word but a and b.
+fun stSameBut(st: &Array<U64, 32>, snap: &Array<U64, 32>, a: U64, b: U64): Bool {
+  for (i in 0u64 until 32u64) { if (i != a && i != b && st[i] != snap[i]) { return false } }
+  true
+}
+
+fun evIntact(ev: &Array<U64, 2>): Bool = ev[0u64] == A5W && ev[1u64] == A5W
+
+fun isErr(r: U64): Bool = r >= SASL_ERR
+
+// ---- RFC 7677 section 3's exchange (tests/vectors/scram_exchanges.tv, rfc7677-section3) -----
+
+fun rfcNonce(): Bytes = b"rOprNGfwEbeRWgbNEkqO"
+
+fun rfcServerNonce(): Bytes = b"rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0"
+
+fun rfcSalt(): Bytes = b"W22ZaJ0SNY7soEsUEjb6gQ=="
+
+fun rfcClientFirst(): Bytes = b"n,,n=user,r=rOprNGfwEbeRWgbNEkqO"
+
+fun rfcServerFirst(): Bytes =
+  b"r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"
+
+fun rfcClientFinal(): Bytes =
+  b"c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ="
+
+fun rfcServerFinal(): Bytes = b"v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
+
+// A server-first of the RFC's exchange with r, s and i replaced and an extension text added.
+fun sfOf(r: &Bytes, s: &Bytes, i: &Bytes, ext: &Bytes): Bytes {
+  var o = Bytes()
+  o.append(b"r=")
+  o.append(r)
+  o.append(b",s=")
+  o.append(s)
+  o.append(b",i=")
+  o.append(i)
+  o.append(ext)
+  o
+}
+
+fun sfRfc(): Bytes = sfOf(rfcServerNonce(), rfcSalt(), b"4096", b"")
+
+// init, then RFC 7677's client-first with the floor, cap and flags given; its length, or NONE
+// if init or start failed.
+fun rfcStart(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>, ks: &mut Array<Secret<U8>, 128>,
+  lo: U64, hi: U64, flags: U64): U64 {
+  if (sasl_scram_init(st, pb, ks, lo, hi, flags) != 0u64) { return NONE }
+  var ob = Bytes.zeros(OUTBIG)
+  val n = scramStartNonce(st, pb, ks, ob, rfcNonce(), b"user", b"pencil", SCRAM_GS2_N, b"", b"")
+  if (n != 32u64) { return NONE }
+  n
+}
+
+// Phase 1 (after init), 2 (after start), 3 (after server-first), 4 (after server-final: the
+// exchange succeeded) or 5 (ended by E_NONCE) on RFC 7677's exchange; false if it did not get there.
+fun mk(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>, ks: &mut Array<Secret<U8>, 128>,
+  phase: U64): Bool {
+  if (phase == 1u64) { return sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64 }
+  if (rfcStart(st, pb, ks, 0u64, 0u64, 0u64) == NONE) { return false }
+  if (phase == 2u64) { return true }
+  var ob = Bytes.zeros(OUTBIG)
+  if (phase == 5u64) {
+    val bad = sfOf(b"rOprNGfwEbeRWgbNEkqX%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0", rfcSalt(), b"4096", b"")
+    return sasl_scram_server_first(st, pb, ks, ob, bad) == E_NONCE
+  }
+  if (sasl_scram_server_first(st, pb, ks, ob, rfcServerFirst()) != rfcClientFinal().len) {
+    return false
+  }
+  if (phase == 3u64) { return true }
+  var ev = newEv()
+  sasl_scram_server_final(st, pb, ks, rfcServerFinal(), ev) == 0u64
+}
+
+// ---- what every refusal leaves --------------------------------------------------------------
+
+// After a refusal that ends the exchange (every code but E_SPACE), on a state with the magic:
+// the error kept, `verified` false, ks zero, pb as it was, st as it was but for the phase and
+// the error.
+fun endedRow(t: &mut Tally, o: &mut Out, row: &Bytes, st: &Array<U64, 32>,
+  pb: &Array<U8, 4224>, ks: &Array<Secret<U8>, 128>, st0: &Array<U64, 32>,
+  pb0: &Array<U8, 4224>, code: U64) {
+  t.check(o, cat(row, b"/error"), sasl_scram_error(st) == code)
+  t.check(o, cat(row, b"/verified"), !sasl_scram_verified(st))
+  t.check(o, cat(row, b"/ks-erased"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+  t.check(o, cat(row, b"/pb-untouched"), same(pb, pb0))
+  t.check(o, cat(row, b"/st-only-phase-and-error"), stSameBut(st, st0, 1u64, 2u64))
+}
+
+// After E_SPACE: st, pb and ks byte for byte as before, `verified` false, no error.
+fun keptRow(t: &mut Tally, o: &mut Out, row: &Bytes, st: &Array<U64, 32>, pb: &Array<U8, 4224>,
+  ks: &Array<Secret<U8>, 128>, st0: &Array<U64, 32>, pb0: &Array<U8, 4224>, ks0: &Bytes) {
+  t.check(o, cat(row, b"/error"), sasl_scram_error(st) == 0u64)
+  t.check(o, cat(row, b"/verified"), !sasl_scram_verified(st))
+  t.check(o, cat(row, b"/st-kept"), stSameBut(st, st0, NONE, NONE))
+  t.check(o, cat(row, b"/pb-kept"), same(pb, pb0))
+  t.check(o, cat(row, b"/ks-kept"), same(ksBytes(ks), ks0))
+}
+
+// An ended exchange gives E_STATE to every call, with outputs untouched, and keeps its error.
+fun deadRow(t: &mut Tally, o: &mut Out, row: &Bytes, st: &mut Array<U64, 32>,
+  pb: &mut Array<U8, 4224>, ks: &mut Array<Secret<U8>, 128>, code: U64) {
+  var ob1 = canary(OUTBUF)
+  var ob2 = canary(OUTBUF)
+  var ev = newEv()
+  val st0 = st
+  val pb0 = pb
+  val r1 = sasl_scram_start(st, pb, ks, ob1.sub(0u64, OUTBIG), pat(18u64, 1u64, 0u64), b"user",
+    b"pencil", SCRAM_GS2_N, b"", b"")
+  val r2 = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, OUTBIG), rfcServerFirst())
+  val r3 = sasl_scram_server_final(st, pb, ks, rfcServerFinal(), ev)
+  t.check(o, cat(row, b"/dead-start"), r1 == E_STATE)
+  t.check(o, cat(row, b"/dead-server-first"), r2 == E_STATE)
+  t.check(o, cat(row, b"/dead-server-final"), r3 == E_STATE)
+  t.check(o, cat(row, b"/dead-out"), allOf(ob1, 0xA5u8) && allOf(ob2, 0xA5u8))
+  t.check(o, cat(row, b"/dead-ev"), evIntact(ev))
+  t.check(o, cat(row, b"/dead-error"), sasl_scram_error(st) == code)
+  t.check(o, cat(row, b"/dead-verified"), !sasl_scram_verified(st))
+  t.check(o, cat(row, b"/dead-ks"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+  t.check(o, cat(row, b"/dead-pb"), same(pb, pb0))
+  t.check(o, cat(row, b"/dead-st"), same(stBytes(st), stBytes(st0)))
+}
+
+fun scribble(pb: &mut Array<U8, 4224>) {
+  for (i in 0u64 until 4224u64) { pb[i] = 0x5Au8 }
+}
+
+fun stBytes(st: &Array<U64, 32>): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until 32u64) { o.pushLe64(st[i]) }
+  o
+}
+
+// ---- rows -----------------------------------------------------------------------------------
+
+// sasl_scram_start after sasl_scram_init(flags), with out of outLen bytes. want: an error code,
+// or the length of the client-first that must come out (then wantOut, if not empty, is it).
+fun startRow(t: &mut Tally, o: &mut Out, row: &Bytes, entropy: &Bytes, user: &Bytes,
+  pw: &Bytes, gs2: U64, cbn: &Bytes, cbd: &Bytes, flags: U64, outLen: U64, want: U64,
+  wantOut: &Bytes) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  t.check(o, cat(row, b"/init"), sasl_scram_init(st, pb, ks, 0u64, 0u64, flags) == 0u64)
+  // a refusal writes nothing: not even into pb, which holds nothing of the exchange yet
+  if (want >= SASL_ERR) { scribble(pb) }
+  val st0 = st
+  val pb0 = pb
+  val ks0 = ksBytes(ks)
+  var ob = canary(OUTBUF)
+  val n = sasl_scram_start(st, pb, ks, ob.sub(0u64, outLen), entropy, user, pw, gs2, cbn, cbd)
+  t.check(o, cat(row, b"/result"), n == want)
+  if (want < SASL_ERR) {
+    if (n == want && want <= outLen) {
+      if (wantOut.len > 0u64) { t.check(o, cat(row, b"/out"), same(ob.sub(0u64, n), wantOut)) }
+      t.check(o, cat(row, b"/out-tail"), allOf(ob.sub(n, OUTBUF - n), 0xA5u8))
+    }
+    t.check(o, cat(row, b"/error"), sasl_scram_error(st) == 0u64)
+    t.check(o, cat(row, b"/verified"), !sasl_scram_verified(st))
+    t.check(o, cat(row, b"/ks-key"), ksNonzero(ks, 0u64, 64u64) > 0u64)
+  } else if (want == E_SPACE) {
+    t.check(o, cat(row, b"/out-untouched"), allOf(ob, 0xA5u8))
+    keptRow(t, o, row, st, pb, ks, st0, pb0, ks0)
+  } else {
+    t.check(o, cat(row, b"/out-untouched"), allOf(ob, 0xA5u8))
+    endedRow(t, o, row, st, pb, ks, st0, pb0, want)
+    deadRow(t, o, row, st, pb, ks, want)
+  }
+}
+
+// A start with the usual good arguments but one: user "user", password "pencil", gs2 N,
+// entropy of 18 bytes, an out of 1212.
+fun startOk(t: &mut Tally, o: &mut Out, row: &Bytes, entropy: &Bytes, user: &Bytes, pw: &Bytes,
+  flags: U64, want: U64) {
+  startRow(t, o, row, entropy, user, pw, SCRAM_GS2_N, b"", b"", flags, OUTBIG, want, b"")
+}
+
+// The client-first that sasl_scram_start must write: header, n=, the escaped user, r=, the base64
+// of the entropy.
+fun wantFirst(hdr: &Bytes, wireUser: &Bytes, entropy: &Bytes): Bytes {
+  var o = Bytes()
+  o.append(hdr)
+  o.append(b"n=")
+  o.append(wireUser)
+  o.append(b",r=")
+  o.append(b64(entropy))
+  o
+}
+
+// Whether every byte of b is a "," (0x2C).
+fun commas(n: U64): Bytes = rep(44u8, n)
+
+// A server-first row on RFC 7677's exchange with the given floor and cap (0 and 0: the
+// defaults). want: an error code, or 0 for accepted (the length is the client-final's).
+fun sfRow(t: &mut Tally, o: &mut Out, row: &Bytes, msg: &Bytes, want: U64, lo: U64, hi: U64) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  t.check(o, cat(row, b"/setup"), rfcStart(st, pb, ks, lo, hi, 0u64) == 32u64)
+  val st0 = st
+  val pb0 = pb
+  var ob = canary(OUTBUF)
+  val n = sasl_scram_server_first(st, pb, ks, ob.sub(0u64, OUTBIG), msg)
+  if (want == 0u64) {
+    // c=biws,r=<the combined nonce>,p=<44 characters>
+    var rl = 0u64
+    for (i in 2u64 until msg.len) { if (rl == 0u64 && msg[i] == 44u8) { rl = i - 2u64 } }
+    if (rl == 0u64) { rl = msg.len - 2u64 }
+    val prefix = cat3(b"c=biws,r=", subBytes(msg, 2u64, rl), b",p=")
+    t.check(o, cat(row, b"/length"), n == prefix.len + 44u64)
+    if (n == prefix.len + 44u64) {
+      t.check(o, cat(row, b"/prefix"), same(ob.sub(0u64, prefix.len), prefix))
+      t.check(o, cat(row, b"/out-tail"), allOf(ob.sub(n, OUTBUF - n), 0xA5u8))
+      t.check(o, cat(row, b"/proof-end"), ob[n - 1u64] == 61u8)
+    }
+    t.check(o, cat(row, b"/error"), sasl_scram_error(st) == 0u64)
+    t.check(o, cat(row, b"/verified"), !sasl_scram_verified(st))
+    t.check(o, cat(row, b"/ks-password-erased"), ksNonzero(ks, 0u64, 64u64) == 0u64)
+    t.check(o, cat(row, b"/ks-server-key"), ksNonzero(ks, 64u64, 96u64) > 0u64)
+  } else {
+    t.check(o, cat(row, b"/result"), n == want)
+    t.check(o, cat(row, b"/out-untouched"), allOf(ob, 0xA5u8))
+    endedRow(t, o, row, st, pb, ks, st0, pb0, want)
+    deadRow(t, o, row, st, pb, ks, want)
+  }
+}
+
+fun sfr(t: &mut Tally, o: &mut Out, row: &Bytes, msg: &Bytes, want: U64) {
+  sfRow(t, o, row, msg, want, 0u64, 0u64)
+}
+
+// The genuine server-final of RFC 7677's exchange after header hdr (0: n,, 1: y,, 2: p=...).
+fun genuine(hdr: U64): Bytes {
+  if (hdr == 1u64) { return b"v=dI4KpiQJwBr1+V+K6U1dA6l6I4I9DUNXWND4pcpRU3U=" }
+  if (hdr == 2u64) { return b"v=1MkWIzDIy7YCh+awJHaoFdRUKdBNUCYM9K5JPhiu8b8=" }
+  rfcServerFinal()
+}
+
+// Start RFC 7677's exchange with header hdr (for p: tls-server-end-point and 32 bytes of data
+// c0..df, tests/kat/extra.tv sfin-downgrade-after-p) and give it server-first.
+fun toFinal(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>, ks: &mut Array<Secret<U8>, 128>,
+  hdr: U64): Bool {
+  if (sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) != 0u64) { return false }
+  var ob = Bytes.zeros(OUTBIG)
+  val name = if (hdr == 2u64) { b"tls-server-end-point" } else { b"" }
+  val cbdat = if (hdr == 2u64) { pat(32u64, 1u64, 192u64) } else { Bytes() }
+  val n = scramStartNonce(st, pb, ks, ob, rfcNonce(), b"user", b"pencil", hdr, name, cbdat)
+  if (n >= SASL_ERR) { return false }
+  sasl_scram_server_first(st, pb, ks, ob, rfcServerFirst()) < SASL_ERR
+}
+
+// A server-final row after header hdr. want: 0 or an error code; evOff and evLen: the span
+// of the e= value that E_SERVER and E_DOWNGRADE must report (else ev is untouched).
+fun sfinRow(t: &mut Tally, o: &mut Out, row: &Bytes, hdr: U64, msg: &Bytes, want: U64,
+  evOff: U64, evLen: U64) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  var ev = newEv()
+  t.check(o, cat(row, b"/setup"), toFinal(st, pb, ks, hdr))
+  val st0 = st
+  val pb0 = pb
+  val n = sasl_scram_server_final(st, pb, ks, msg, ev)
+  t.check(o, cat(row, b"/result"), n == want)
+  if (want == 0u64) {
+    t.check(o, cat(row, b"/verified"), sasl_scram_verified(st))
+    t.check(o, cat(row, b"/error"), sasl_scram_error(st) == 0u64)
+    t.check(o, cat(row, b"/ks-erased"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+    t.check(o, cat(row, b"/ev-untouched"), evIntact(ev))
+  } else {
+    endedRow(t, o, row, st, pb, ks, st0, pb0, want)
+    if (want == E_SERVER || want == E_DOWNGRADE) {
+      t.check(o, cat(row, b"/ev"), ev[0u64] == evOff && ev[1u64] == evLen)
+    } else {
+      t.check(o, cat(row, b"/ev-untouched"), evIntact(ev))
+    }
+    deadRow(t, o, row, st, pb, ks, want)
+  }
+}
+
+fun sfin(t: &mut Tally, o: &mut Out, row: &Bytes, msg: &Bytes, want: U64) {
+  sfinRow(t, o, row, 0u64, msg, want, 0u64, 0u64)
+}
+
+// ---- init -----------------------------------------------------------------------------------
+
+// sasl_scram_init refused with E_ARG: all three buffers zeroed (also a live exchange's), no
+// magic, so every step gives E_STATE and writes nothing.
+fun initBad(t: &mut Tally, o: &mut Out, row: &Bytes, lo: U64, hi: U64, flags: U64, live: Bool) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  if (live) { t.check(o, cat(row, b"/live"), mk(st, pb, ks, 3u64)) }
+  t.check(o, cat(row, b"/result"), sasl_scram_init(st, pb, ks, lo, hi, flags) == E_ARG)
+  t.check(o, cat(row, b"/st-zero"), wordsZero(st, 0u64, 32u64))
+  t.check(o, cat(row, b"/pb-zero"), allOf(pb, 0u8))
+  t.check(o, cat(row, b"/ks-zero"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+  t.check(o, cat(row, b"/verified"), !sasl_scram_verified(st))
+  t.check(o, cat(row, b"/error"), sasl_scram_error(st) == E_STATE)
+  var ob = canary(OUTBUF)
+  val n = sasl_scram_start(st, pb, ks, ob.sub(0u64, OUTBIG), pat(18u64, 1u64, 0u64), b"user",
+    b"pencil", SCRAM_GS2_N, b"", b"")
+  t.check(o, cat(row, b"/then-start"), n == E_STATE && allOf(ob, 0xA5u8))
+  t.check(o, cat(row, b"/then-st"), wordsZero(st, 0u64, 32u64) && allOf(pb, 0u8))
+}
+
+// sasl_scram_init accepted: 0, reserved words zero, no error, not verified, and a step works.
+fun initOk(t: &mut Tally, o: &mut Out, row: &Bytes, lo: U64, hi: U64, flags: U64) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  t.check(o, cat(row, b"/result"), sasl_scram_init(st, pb, ks, lo, hi, flags) == 0u64)
+  t.check(
+    o,
+    cat(row, b"/reserved"),
+    wordsZero(st, 15u64, 32u64) && ksNonzero(ks, 96u64, 128u64) == 0u64
+  )
+  t.check(o, cat(row, b"/verified"), !sasl_scram_verified(st))
+  t.check(o, cat(row, b"/error"), sasl_scram_error(st) == 0u64)
+  var ob = canary(OUTBUF)
+  val n = sasl_scram_start(st, pb, ks, ob.sub(0u64, OUTBIG), pat(18u64, 1u64, 0u64), b"user",
+    b"pencil", SCRAM_GS2_N, b"", b"")
+  t.check(o, cat(row, b"/then-start"), n == 36u64)
+}
+
+fun testInit(t: &mut Tally, o: &mut Out) {
+  initBad(t, o, b"init/cap-2^31", 0u64, 2147483648u64, 0u64, false)
+  initBad(t, o, b"init/cap-2^32", 0u64, 4294967296u64, 0u64, false)
+  initBad(t, o, b"init/cap-2^63", 0u64, 0x8000_0000_0000_0000u64, 0u64, false)
+  initBad(t, o, b"init/cap-max", 0u64, NONE, 0u64, false)
+  initBad(t, o, b"init/floor-above-cap", 5u64, 4u64, 0u64, false)
+  initBad(t, o, b"init/floor-above-cap-by-one", 4097u64, 4096u64, 0u64, false)
+  initBad(t, o, b"init/floor-above-default-cap", 10000001u64, 0u64, 0u64, false)
+  initBad(t, o, b"init/floor-max", NONE, 0u64, 0u64, false)
+  initBad(t, o, b"init/live-cap", 0u64, 2147483648u64, 0u64, true)
+  initBad(t, o, b"init/live-flags", 0u64, 0u64, 1u64, true)
+  // every flag but SCRAM_RAW_PASSWORD (4) is unknown, alone or with it
+  for (i in 0u64 until 64u64) {
+    val f = 1u64 << i
+    if (f != SCRAM_RAW_PASSWORD) {
+      initBad(t, o, cat(b"init/flag-bit-", b64(pat(1u64, 1u64, i))), 0u64, 0u64, f, false)
+      initBad(t, o, cat(b"init/raw-and-bit-", b64(pat(1u64, 1u64, i))), 0u64, 0u64, f | 4u64, false)
+    }
+  }
+  initBad(t, o, b"init/flags-all", 0u64, 0u64, NONE, false)
+  initBad(t, o, b"init/flags-3", 0u64, 0u64, 3u64, false)
+  initOk(t, o, b"init/defaults", 0u64, 0u64, 0u64)
+  initOk(t, o, b"init/raw", 0u64, 0u64, SCRAM_RAW_PASSWORD)
+  initOk(t, o, b"init/cap-limit", 0u64, 2147483647u64, 0u64)
+  initOk(t, o, b"init/floor-cap-limit", 2147483647u64, 2147483647u64, 0u64)
+  initOk(t, o, b"init/floor-equals-cap", 4096u64, 4096u64, 0u64)
+  initOk(t, o, b"init/floor-1-cap-1", 1u64, 1u64, 0u64)
+  initOk(t, o, b"init/floor-only", 5u64, 0u64, 0u64)
+  initOk(t, o, b"init/cap-only", 0u64, 5u64, 0u64)
+  initOk(t, o, b"init/floor-default-cap", 10000000u64, 0u64, 0u64)
+  // a new exchange after an ended one, and over a live one
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  t.check(o, b"init/after-done", mk(st, pb, ks, 4u64) && sasl_scram_verified(st))
+  t.check(o, b"init/after-done-result", sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+  t.check(
+    o,
+    b"init/after-done-not-verified",
+    !sasl_scram_verified(st) && sasl_scram_error(st) == 0u64
+  )
+  var ob = Bytes.zeros(OUTBIG)
+  val n = scramStartNonce(st, pb, ks, ob, rfcNonce(), b"user", b"pencil", SCRAM_GS2_N, b"", b"")
+  t.check(o, b"init/after-done-start", n == 32u64)
+  t.check(o, b"init/after-failed", mk(st, pb, ks, 5u64) && sasl_scram_error(st) == E_NONCE)
+  t.check(o, b"init/after-failed-result", sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+  t.check(o, b"init/after-failed-error", sasl_scram_error(st) == 0u64)
+  t.check(o, b"init/over-live", mk(st, pb, ks, 3u64))
+  t.check(o, b"init/over-live-result", sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+  t.check(o, b"init/over-live-ks", ksNonzero(ks, 0u64, 128u64) == 0u64)
+}
+
+// ---- start ----------------------------------------------------------------------------------
+
+fun e18(): Bytes = pat(18u64, 1u64, 0u64)
+
+const COUNTS_OK: Array<U64, 5> = [0u64, 1u64, 100u64, 254u64, 255u64]
+const COUNTS_OVER: Array<U64, 4> = [256u64, 257u64, 1000u64, 100000u64]
+
+// start with entropy of 18 bytes, gs2 N, an out of 1212, after init(flags).
+fun startUP(t: &mut Tally, o: &mut Out, row: &Bytes, user: &Bytes, pw: &Bytes, flags: U64,
+  want: U64) {
+  startRow(t, o, row, e18(), user, pw, SCRAM_GS2_N, b"", b"", flags, OUTBIG, want, b"")
+}
+
+// start that must write the client-first of user (as it goes on the wire) and entropy e.
+fun startWrites(t: &mut Tally, o: &mut Out, row: &Bytes, e: &Bytes, user: &Bytes, wire: &Bytes) {
+  val want = wantFirst(b"n,,", wire, e)
+  startRow(t, o, row, e, user, b"pencil", SCRAM_GS2_N, b"", b"", 0u64, OUTBIG, want.len, want)
+}
+
+fun testStartEntropy(t: &mut Tally, o: &mut Out) {
+  for (n in 0u64 until 130u64) {
+    val e = pat(n, 3u64, 5u64)
+    val row = cat(b"start/entropy-", b64(pat(1u64, 1u64, n)))
+    if (n >= 18u64 && n <= 64u64) {
+      startWrites(t, o, row, e, b"user", b"user")
+    } else {
+      startRow(
+        t,
+        o,
+        row,
+        e,
+        b"user",
+        b"pencil",
+        SCRAM_GS2_N,
+        b"",
+        b"",
+        0u64,
+        OUTBIG,
+        E_ENTROPY,
+        b""
+      )
+    }
+  }
+  val big = pat(100000u64, 1u64, 0u64)
+  startRow(t, o, b"start/entropy-100000", big, b"user", b"pencil", SCRAM_GS2_N, b"", b"", 0u64,
+    OUTBIG, E_ENTROPY, b"")
+  // all-zero and all-0xFF entropy are still entropy: the nonce is their base64
+  startRow(t, o, b"start/entropy-zero", rep(0u8, 18u64), b"user", b"pencil", SCRAM_GS2_N, b"", b"",
+    0u64, OUTBIG, 36u64, b"n,,n=user,r=AAAAAAAAAAAAAAAAAAAAAAAA")
+  startRow(t, o, b"start/entropy-ff", rep(255u8, 18u64), b"user", b"pencil", SCRAM_GS2_N, b"", b"",
+    0u64, OUTBIG, 36u64, b"n,,n=user,r=////////////////////////")
+}
+
+fun testStartUser(t: &mut Tally, o: &mut Out) {
+  val e = e18()
+  for (k in 0u64 until COUNTS_OK.len) {
+    val u = rep(117u8, COUNTS_OK[k])
+    startWrites(t, o, cat(b"start/user-ok-", b64(pat(2u64, 1u64, COUNTS_OK[k]))), e, u, u)
+  }
+  for (k in 0u64 until COUNTS_OVER.len) {
+    val row = cat(b"start/user-over-", b64(pat(3u64, 1u64, COUNTS_OVER[k])))
+    startUP(t, o, row, rep(117u8, COUNTS_OVER[k]), b"pencil", 0u64, E_ARG)
+  }
+  // 255 bytes that all need escaping: 765 characters on the wire
+  var wc = Bytes()
+  var we = Bytes()
+  for (i in 0u64 until 255u64) {
+    wc.append(b"=2C")
+    we.append(b"=3D")
+  }
+  startWrites(t, o, b"start/user-255-commas", e, commas(255u64), wc)
+  startWrites(t, o, b"start/user-255-equals", e, rep(61u8, 255u64), we)
+  startWrites(t, o, b"start/user-escapes", e, b"a=b,c", b"a=3Db=2Cc")
+  startWrites(t, o, b"start/user-escape-order", e, b",=,=", b"=2C=3D=2C=3D")
+  startWrites(t, o, b"start/user-escape-then-plain", e, b"x=y,z", b"x=3Dy=2Cz")
+  startWrites(t, o, b"start/user-space", e, b"john smith", b"john smith")
+  startWrites(t, o, b"start/user-printable-edges", e, b" ~!", b" ~!")
+  startWrites(t, o, b"start/user-trailing-space", e, b"u ", b"u ")
+  // SASLprep of the user (a query string): a control byte, a byte of 0x80 or above
+  for (c in 0u64 until 256u64) {
+    val b = pat(1u64, 1u64, c)
+    val u = cat3(b"us", b, b"er")
+    val row = cat(b"start/user-byte-", b64(b))
+    if (c < 32u64 || c == 127u64) {
+      startUP(t, o, row, u, b"pencil", 0u64, E_PREP_PROHIBITED)
+      startUP(t, o, cat(row, b"-raw"), u, b"pencil", SCRAM_RAW_PASSWORD, E_PREP_PROHIBITED)
+    } else if (c >= 128u64) {
+      startUP(t, o, row, u, b"pencil", 0u64, E_PREP_NON_ASCII)
+      startUP(t, o, cat(row, b"-raw"), u, b"pencil", SCRAM_RAW_PASSWORD, E_PREP_NON_ASCII)
+    } else if (c != 44u64 && c != 61u64) {
+      startWrites(t, o, row, e, u, u)
+    }
+  }
+  // a control byte wins over a non-ASCII one, in either order
+  startUP(t, o, b"start/user-ctl-then-hi", x"7f80", b"pencil", 0u64, E_PREP_PROHIBITED)
+  startUP(t, o, b"start/user-hi-then-ctl", x"807f", b"pencil", 0u64, E_PREP_PROHIBITED)
+  startUP(t, o, b"start/user-utf8", b"caf\xc3\xa9", b"pencil", 0u64, E_PREP_NON_ASCII)
+  startUP(t, o, b"start/user-nbsp", b"a\xc2\xa0b", b"pencil", 0u64, E_PREP_NON_ASCII)
+}
+
+fun testStartPassword(t: &mut Tally, o: &mut Out) {
+  val ok = 36u64
+  for (c in 0u64 until 256u64) {
+    val b = pat(1u64, 1u64, c)
+    val p = cat3(b"pen", b, b"cil")
+    val row = cat(b"start/password-byte-", b64(b))
+    if (c < 32u64 || c == 127u64) {
+      startUP(t, o, row, b"user", p, 0u64, E_PREP_PROHIBITED)
+      startUP(t, o, cat(row, b"-raw"), b"user", p, SCRAM_RAW_PASSWORD, ok)
+    } else if (c >= 128u64) {
+      startUP(t, o, row, b"user", p, 0u64, E_PREP_NON_ASCII)
+      startUP(t, o, cat(row, b"-raw"), b"user", p, SCRAM_RAW_PASSWORD, ok)
+    } else {
+      startUP(t, o, row, b"user", p, 0u64, ok)
+    }
+  }
+  startUP(t, o, b"start/password-last-ctl", b"user", b"pencil\x00", 0u64, E_PREP_PROHIBITED)
+  startUP(t, o, b"start/password-first-hi", b"user", b"\xffpencil", 0u64, E_PREP_NON_ASCII)
+  startUP(t, o, b"start/password-only-del", b"user", x"7f", 0u64, E_PREP_PROHIBITED)
+  startUP(t, o, b"start/password-ctl-then-hi", b"user", x"7f80", 0u64, E_PREP_PROHIBITED)
+  startUP(t, o, b"start/password-hi-then-ctl", b"user", x"807f", 0u64, E_PREP_PROHIBITED)
+  startUP(t, o, b"start/password-hi-run-then-ctl", b"user", cat(rep(200u8, 100u64), x"01"), 0u64,
+    E_PREP_PROHIBITED)
+  startUP(t, o, b"start/password-nbsp", b"user", b"pass\xc2\xa0word", 0u64, E_PREP_NON_ASCII)
+  startUP(t, o, b"start/password-empty", b"user", b"", 0u64, ok)
+  startUP(t, o, b"start/password-space-tilde", b"user", b" ~", 0u64, ok)
+  startUP(t, o, b"start/password-long", b"user", rep(112u8, 200000u64), 0u64, ok)
+  startUP(t, o, b"start/password-long-late-ctl", b"user", cat(rep(112u8, 100000u64), x"09"), 0u64,
+    E_PREP_PROHIBITED)
+  startUP(t, o, b"start/password-long-late-hi", b"user", cat(rep(112u8, 100000u64), x"c3"), 0u64,
+    E_PREP_NON_ASCII)
+  startUP(t, o, b"start/password-long-raw", b"user", cat(rep(1u8, 100000u64), x"ff"),
+    SCRAM_RAW_PASSWORD, ok)
+  // the user is checked before the password; the flag does not apply to the user
+  startUP(t, o, b"start/order-user-ctl-password-hi", x"01", x"c3", 0u64, E_PREP_PROHIBITED)
+  startUP(t, o, b"start/order-user-hi-password-ctl", x"c3", x"01", 0u64, E_PREP_NON_ASCII)
+  startUP(t, o, b"start/order-user-hi-password-ctl-raw", x"c3", x"01", SCRAM_RAW_PASSWORD,
+    E_PREP_NON_ASCII)
+  startUP(t, o, b"start/order-user-ok-password-ctl", b"user", x"01", 0u64, E_PREP_PROHIBITED)
+  startUP(t, o, b"start/order-user-ok-password-hi", b"user", x"c3", 0u64, E_PREP_NON_ASCII)
+}
+
+// ---- gs2, cb_name, cb_data ------------------------------------------------------------------
+
+// start with gs2, cb_name and cb_data given, user "user", password "pencil", entropy of 18:
+// refused with want.
+fun startG(t: &mut Tally, o: &mut Out, row: &Bytes, gs2: U64, cbn: &Bytes, cbd: &Bytes, want: U64) {
+  startRow(t, o, row, e18(), b"user", b"pencil", gs2, cbn, cbd, 0u64, OUTBIG, want, b"")
+}
+
+// the same, accepted: the client-first has the GS2 header hdr.
+fun startGw(
+  t: &mut Tally,
+  o: &mut Out,
+  row: &Bytes,
+  gs2: U64,
+  cbn: &Bytes,
+  cbd: &Bytes,
+  hdr: &Bytes
+) {
+  val want = wantFirst(hdr, b"user", e18())
+  startRow(t, o, row, e18(), b"user", b"pencil", gs2, cbn, cbd, 0u64, OUTBIG, want.len, want)
+}
+
+fun isCbChar(c: U64): Bool =
+  (c >= 65u64 && c <= 90u64) || (c >= 97u64 && c <= 122u64) || (c >= 48u64 && c <= 57u64) ||
+  c == 46u64 || c == 45u64
+
+fun testStartGs2(t: &mut Tally, o: &mut Out) {
+  val name = b"tls-server-end-point"
+  val d32 = pat(32u64, 1u64, 0u64)
+  startGw(t, o, b"start/gs2-n", SCRAM_GS2_N, b"", b"", b"n,,")
+  startGw(t, o, b"start/gs2-y", SCRAM_GS2_Y, b"", b"", b"y,,")
+  startGw(t, o, b"start/gs2-p", SCRAM_GS2_P, name, d32, b"p=tls-server-end-point,,")
+  for (g in 3u64 until 8u64) {
+    startG(t, o, cat(b"start/gs2-", b64(pat(1u64, 1u64, g))), g, b"", b"", E_ARG)
+  }
+  startG(t, o, b"start/gs2-255", 255u64, b"", b"", E_ARG)
+  startG(t, o, b"start/gs2-2^32", 4294967296u64, b"", b"", E_ARG)
+  startG(t, o, b"start/gs2-max", NONE, b"", b"", E_ARG)
+  startG(t, o, b"start/gs2-3-with-p-args", 3u64, name, d32, E_ARG)
+  // n and y take no name and no data
+  startG(t, o, b"start/gs2-n-with-name", SCRAM_GS2_N, b"x", b"", E_ARG)
+  startG(t, o, b"start/gs2-n-with-data", SCRAM_GS2_N, b"", b"x", E_ARG)
+  startG(t, o, b"start/gs2-n-with-both", SCRAM_GS2_N, name, d32, E_ARG)
+  startG(t, o, b"start/gs2-y-with-name", SCRAM_GS2_Y, b"x", b"", E_ARG)
+  startG(t, o, b"start/gs2-y-with-data", SCRAM_GS2_Y, b"", b"x", E_ARG)
+  startG(t, o, b"start/gs2-y-with-both", SCRAM_GS2_Y, name, d32, E_ARG)
+  // p takes 1 to 32 name characters and 1 to 64 bytes of data
+  startG(t, o, b"start/gs2-p-no-name", SCRAM_GS2_P, b"", d32, E_ARG)
+  startG(t, o, b"start/gs2-p-no-data", SCRAM_GS2_P, name, b"", E_ARG)
+  startG(t, o, b"start/gs2-p-neither", SCRAM_GS2_P, b"", b"", E_ARG)
+  startG(t, o, b"start/gs2-p-name-33", SCRAM_GS2_P, rep(97u8, 33u64), d32, E_ARG)
+  startG(t, o, b"start/gs2-p-name-100", SCRAM_GS2_P, rep(97u8, 100u64), d32, E_ARG)
+  startG(t, o, b"start/gs2-p-data-65", SCRAM_GS2_P, name, pat(65u64, 1u64, 0u64), E_ARG)
+  startG(t, o, b"start/gs2-p-data-1000", SCRAM_GS2_P, name, pat(1000u64, 1u64, 0u64), E_ARG)
+  for (k in 1u64 until 33u64) {
+    val nm = rep(97u8, k)
+    val row = cat(b"start/gs2-p-name-", b64(pat(1u64, 1u64, k)))
+    startGw(t, o, row, SCRAM_GS2_P, nm, d32, cat3(b"p=", nm, b",,"))
+  }
+  for (k in 1u64 until 65u64) {
+    val row = cat(b"start/gs2-p-data-", b64(pat(1u64, 1u64, k)))
+    startGw(t, o, row, SCRAM_GS2_P, name, pat(k, 1u64, 0u64), b"p=tls-server-end-point,,")
+  }
+  // the characters of a cb-name: ALPHA, DIGIT, "." and "-" and nothing else (RFC 5802 §7), alone,
+  // at the start of a valid name, and at the end of one
+  for (c in 0u64 until 256u64) {
+    val b = pat(1u64, 1u64, c)
+    val row = cat(b"start/cbname-byte-", b64(b))
+    val ends = cat(b"tls-", b)
+    val starts = cat(b, b"-tls")
+    val mid = cat3(b"a", b, b"z")
+    if (isCbChar(c)) {
+      startGw(t, o, row, SCRAM_GS2_P, b, d32, cat3(b"p=", b, b",,"))
+      startGw(t, o, cat(row, b"-end"), SCRAM_GS2_P, ends, d32, cat3(b"p=", ends, b",,"))
+      startGw(t, o, cat(row, b"-start"), SCRAM_GS2_P, starts, d32, cat3(b"p=", starts, b",,"))
+      startGw(t, o, cat(row, b"-mid"), SCRAM_GS2_P, mid, d32, cat3(b"p=", mid, b",,"))
+    } else {
+      startG(t, o, row, SCRAM_GS2_P, b, d32, E_ARG)
+      startG(t, o, cat(row, b"-end"), SCRAM_GS2_P, ends, d32, E_ARG)
+      startG(t, o, cat(row, b"-start"), SCRAM_GS2_P, starts, d32, E_ARG)
+      startG(t, o, cat(row, b"-mid"), SCRAM_GS2_P, mid, d32, E_ARG)
+    }
+  }
+  // the binding data is bytes: any value, in the header's c= only
+  startGw(
+    t,
+    o,
+    b"start/cbdata-zeros",
+    SCRAM_GS2_P,
+    name,
+    rep(0u8, 64u64),
+    b"p=tls-server-end-point,,"
+  )
+  startGw(
+    t,
+    o,
+    b"start/cbdata-ff",
+    SCRAM_GS2_P,
+    name,
+    rep(255u8, 64u64),
+    b"p=tls-server-end-point,,"
+  )
+}
+
+// ---- the order of the checks of start: one call per adjacent pair ---------------------------
+
+// A call that breaks two rules: the first of the design's order gives the code.
+fun testStartOrder(t: &mut Tally, o: &mut Out) {
+  val e = e18()
+  val d32 = pat(32u64, 1u64, 0u64)
+  val name = b"tls-server-end-point"
+  val bad = rep(1u8, 1u64)
+  val long = rep(117u8, 256u64)
+  val longCtl = cat(rep(1u8, 300u64), b"")
+  // entropy before the user's length, the password's length is not reachable here
+  startRow(t, o, b"order/entropy-user-length", pat(
+    17u64,
+    1u64,
+    0u64
+  ), long, b"pencil", SCRAM_GS2_N, b"", b"",
+    0u64, OUTBIG, E_ENTROPY, b"")
+  startRow(t, o, b"order/entropy-gs2", pat(17u64, 1u64, 0u64), b"user", b"pencil", 3u64, b"", b"",
+    0u64, OUTBIG, E_ENTROPY, b"")
+  startRow(t, o, b"order/entropy-user-ctl", pat(65u64, 1u64, 0u64), bad, bad, SCRAM_GS2_N, b"", b"",
+    0u64, OUTBIG, E_ENTROPY, b"")
+  startRow(t, o, b"order/entropy-short-out", pat(
+    17u64,
+    1u64,
+    0u64
+  ), b"user", b"pencil", SCRAM_GS2_N, b"",
+    b"", 0u64, 0u64, E_ENTROPY, b"")
+  // lengths and ranges before contents
+  startRow(t, o, b"order/user-length-user-ctl", e, longCtl, b"pencil", SCRAM_GS2_N, b"", b"", 0u64, OUTBIG,
+    E_ARG, b"")
+  startRow(t, o, b"order/user-length-password-ctl", e, long, bad, SCRAM_GS2_N, b"", b"", 0u64, OUTBIG,
+    E_ARG, b"")
+  startRow(t, o, b"order/gs2-user-ctl", e, bad, b"pencil", 3u64, b"", b"", 0u64, OUTBIG, E_ARG, b"")
+  startRow(
+    t,
+    o,
+    b"order/gs2-password-ctl",
+    e,
+    b"user",
+    bad,
+    3u64,
+    b"",
+    b"",
+    0u64,
+    OUTBIG,
+    E_ARG,
+    b""
+  )
+  startRow(t, o, b"order/cb-args-user-hi", e, x"c3", b"pencil", SCRAM_GS2_N, b"x", b"", 0u64, OUTBIG, E_ARG,
+    b"")
+  startRow(t, o, b"order/cb-args-password-ctl", e, b"user", bad, SCRAM_GS2_Y, b"", b"x", 0u64, OUTBIG,
+    E_ARG, b"")
+  startRow(t, o, b"order/cb-name-33-password-ctl", e, b"user", bad, SCRAM_GS2_P, rep(
+    97u8,
+    33u64
+  ), d32, 0u64,
+    OUTBIG, E_ARG, b"")
+  startRow(t, o, b"order/cb-data-65-password-hi", e, b"user", x"ff", SCRAM_GS2_P, name,
+    pat(65u64, 1u64, 0u64), 0u64, OUTBIG, E_ARG, b"")
+  // the user's verdict, then the password's, then cb_name's characters, then the space
+  startRow(t, o, b"order/user-password", e, x"c3", bad, SCRAM_GS2_N, b"", b"", 0u64, OUTBIG,
+    E_PREP_NON_ASCII, b"")
+  startRow(t, o, b"order/user-ctl-password-hi", e, bad, x"c3", SCRAM_GS2_N, b"", b"", 0u64, OUTBIG,
+    E_PREP_PROHIBITED, b"")
+  startRow(t, o, b"order/password-cb-name", e, b"user", bad, SCRAM_GS2_P, b"a b", d32, 0u64, OUTBIG,
+    E_PREP_PROHIBITED, b"")
+  startRow(t, o, b"order/user-cb-name", e, x"c3", b"pencil", SCRAM_GS2_P, b"a b", d32, 0u64, OUTBIG,
+    E_PREP_NON_ASCII, b"")
+  startRow(t, o, b"order/password-hi-cb-name", e, b"user", x"c3", SCRAM_GS2_P, b"a,b", d32, 0u64,
+    OUTBIG, E_PREP_NON_ASCII, b"")
+  startRow(
+    t,
+    o,
+    b"order/user-space",
+    e,
+    bad,
+    b"pencil",
+    SCRAM_GS2_N,
+    b"",
+    b"",
+    0u64,
+    3u64,
+    E_PREP_PROHIBITED,
+    b""
+  )
+  startRow(t, o, b"order/user-hi-space", e, x"c3", b"pencil", SCRAM_GS2_N, b"", b"", 0u64, 0u64,
+    E_PREP_NON_ASCII, b"")
+  startRow(t, o, b"order/password-space", e, b"user", bad, SCRAM_GS2_N, b"", b"", 0u64, 5u64,
+    E_PREP_PROHIBITED, b"")
+  startRow(t, o, b"order/cb-name-space", e, b"user", b"pencil", SCRAM_GS2_P, b"a b", d32, 0u64, 10u64, E_ARG,
+    b"")
+  startRow(
+    t,
+    o,
+    b"order/arg-space",
+    e,
+    long,
+    b"pencil",
+    SCRAM_GS2_N,
+    b"",
+    b"",
+    0u64,
+    0u64,
+    E_ARG,
+    b""
+  )
+  // with SCRAM_RAW_PASSWORD there is no verdict on the password: the space decides
+  startRow(t, o, b"order/raw-password-space", e, b"user", bad, SCRAM_GS2_N, b"", b"", SCRAM_RAW_PASSWORD, 5u64,
+    E_SPACE, b"")
+  startRow(t, o, b"order/raw-password-cb-name", e, b"user", bad, SCRAM_GS2_P, b"a b", d32, SCRAM_RAW_PASSWORD,
+    OUTBIG, E_ARG, b"")
+  startRow(t, o, b"order/raw-user-space", e, bad, b"pencil", SCRAM_GS2_N, b"", b"", SCRAM_RAW_PASSWORD, 5u64,
+    E_PREP_PROHIBITED, b"")
+}
+
+// ---- E_SPACE on start: every shorter out, then the exact one --------------------------------
+
+fun testStartSpace(t: &mut Tally, o: &mut Out) {
+  val e = e18()
+  val want = wantFirst(b"n,,", b"user", e)
+  for (n in 0u64 until want.len) {
+    val row = cat(b"start/space-", b64(pat(1u64, 1u64, n)))
+    startRow(t, o, row, e, b"user", b"pencil", SCRAM_GS2_N, b"", b"", 0u64, n, E_SPACE, b"")
+  }
+  startRow(t, o, b"start/space-exact", e, b"user", b"pencil", SCRAM_GS2_N, b"", b"", 0u64, want.len, want.len,
+    want)
+  startRow(t, o, b"start/space-one-over", e, b"user", b"pencil", SCRAM_GS2_N, b"", b"", 0u64, want.len + 1u64,
+    want.len, want)
+  val d32 = pat(32u64, 1u64, 0u64)
+  val wp = wantFirst(b"p=tls-server-end-point,,", b"user", e)
+  startRow(t, o, b"start/space-p-short", e, b"user", b"pencil", SCRAM_GS2_P, b"tls-server-end-point", d32,
+    0u64, wp.len - 1u64, E_SPACE, b"")
+  startRow(t, o, b"start/space-p-exact", e, b"user", b"pencil", SCRAM_GS2_P, b"tls-server-end-point", d32,
+    0u64, wp.len, wp.len, wp)
+  // at the longest client-first: 36-byte header, 255 escaped commas, 88-character nonce = 894
+  var wu = Bytes()
+  for (i in 0u64 until 255u64) { wu.append(b"=2C") }
+  val nm = b"tls-server-end-point-padded-0000"
+  val e64 = pat(64u64, 1u64, 0u64)
+  val d64 = pat(64u64, 1u64, 192u64)
+  val wm = wantFirst(b"p=tls-server-end-point-padded-0000,,", wu, e64)
+  startRow(t, o, b"start/space-max-short", e64, commas(255u64), b"pencil", SCRAM_GS2_P, nm, d64, 0u64,
+    wm.len - 1u64, E_SPACE, b"")
+  startRow(t, o, b"start/space-max-exact", e64, commas(255u64), b"pencil", SCRAM_GS2_P, nm, d64, 0u64,
+    wm.len, wm.len, wm)
+  startRow(t, o, b"start/space-max-length", e64, commas(255u64), b"pencil", SCRAM_GS2_P, nm, d64, 0u64,
+    OUTBIG, 894u64, wm)
+}
+
+// ---- long passwords (proofs computed by Python and OpenSSL: bytes 33 + (7 i mod 90)) --------
+
+// A password of n bytes on RFC 7677's exchange: the client-final's proof, then the signature.
+fun longPassword(t: &mut Tally, o: &mut Out, n: U64, proof: &Bytes, sig: &Bytes) {
+  var pw = Bytes()
+  for (i in 0u64 until n) { pw.push((33u64 + (i * 7u64) % 90u64).truncU8()) }
+  val row = cat(b"password/length-", b64(pat(2u64, 1u64, n)))
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  var ev = newEv()
+  t.check(o, cat(row, b"/init"), sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+  var ob = Bytes.zeros(OUTBIG)
+  val n1 = scramStartNonce(st, pb, ks, ob, rfcNonce(), b"user", pw, SCRAM_GS2_N, b"", b"")
+  t.check(o, cat(row, b"/start"), n1 == 32u64)
+  var ob2 = Bytes.zeros(OUTBIG)
+  val n2 = sasl_scram_server_first(st, pb, ks, ob2, rfcServerFirst())
+  val want = cat3(b"c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=", proof, b"")
+  t.check(o, cat(row, b"/client-final"), n2 == want.len && same(ob2.sub(0u64, want.len), want))
+  val n3 = sasl_scram_server_final(st, pb, ks, cat(b"v=", sig), ev)
+  t.check(o, cat(row, b"/server-final"), n3 == 0u64 && sasl_scram_verified(st))
+}
+
+fun testLongPasswords(t: &mut Tally, o: &mut Out) {
+  longPassword(t, o, 63u64, b"e5p4E2sby6M/YYetPyqaHDJYXSFFu1AHR5sj0myWti0=",
+    b"DF7/jKrGdpM7zzkqvT5qRYzOXf8Vd+xqzl3BVEsnuHM=")
+  longPassword(t, o, 65u64, b"Oq7W8GFkQUWLoqUPslrfqGBum12tflpAn4Rx2HeUcDs=",
+    b"8aLgigeX87NQZSWasJgdDIsyzJiQVbB/Fr+VQaqNTOI=")
+  longPassword(t, o, 127u64, b"xkKrLaDSek5wDnihABmEjqos73dp4q3rs40TqTjds1Q=",
+    b"WUy5VLlKQ7AzwT2xpv4Tx70FBY28RCek21ADbH1Hd7g=")
+  longPassword(t, o, 128u64, b"RxS2SDpwgO7eeOGYlfvQwoZG+3p98aLuq1a+fv/FOdg=",
+    b"5FpSD1xiKR/rac5v5l6yysIx8pUqqHpRnJTCEhFIOvE=")
+  longPassword(t, o, 129u64, b"WqtnMfzDKNW73PtVeXPDt4ly6COp8R6SM0JRfXRPfpI=",
+    b"QWPAZq65zdmAr3Y85tNMTe/+7uJl1jsFVoe1F6C4zVo=")
+  longPassword(t, o, 3000u64, b"2lwB7BaLGppcgg5o3XduS9Au/aoiFMWjcqKnXop6puQ=",
+    b"99S8EM7Lc9YxlOCpeeaXqvqHTGV+HVQiCiN07Wq5IEk=")
+}
+
+// ---- server-first ---------------------------------------------------------------------------
+
+// A salt text of n decoded bytes (byte i is 3 i mod 256).
+fun saltOf(n: U64): Bytes {
+  val raw = pat(n, 3u64, 0u64)
+  b64(raw)
+}
+
+// n characters of a nonce server part (all "a").
+fun tail(n: U64): Bytes = rep(97u8, n)
+
+fun testServerFirst(t: &mut Tally, o: &mut Out) {
+  val s = rfcServerNonce()
+  val salt = rfcSalt()
+  val base = sfRfc()
+  val ext = b",x=1"
+  // the whole message: 2048 accepted, 2049 and empty refused, 2048 starting with m=
+  val fill = 2048u64 - base.len - 3u64
+  sfr(t, o, b"sf/empty", b"", E_MALFORMED)
+  sfr(t, o, b"sf/2048", cat3(base, b",x=", rep(97u8, fill)), 0u64)
+  sfr(t, o, b"sf/2047", cat3(base, b",x=", rep(97u8, fill - 1u64)), 0u64)
+  sfr(t, o, b"sf/2049", cat3(base, b",x=", rep(97u8, fill + 1u64)), E_MALFORMED)
+  sfr(t, o, b"sf/2049-m", cat(b"m=", rep(97u8, 2047u64)), E_MALFORMED)
+  sfr(t, o, b"sf/2048-m", cat(b"m=", rep(97u8, 2046u64)), E_EXTENSION)
+  sfr(t, o, b"sf/5000", rep(114u8, 5000u64), E_MALFORMED)
+  sfr(t, o, b"sf/100000", rep(61u8, 100000u64), E_MALFORMED)
+  // grammar
+  sfr(t, o, b"sf/no-s", cat(b"r=", cat(s, b",i=4096")), E_MALFORMED)
+  sfr(t, o, b"sf/no-i", cat3(b"r=", s, cat(b",s=", salt)), E_MALFORMED)
+  sfr(t, o, b"sf/order-s-r-i", cat3(b"s=", salt, cat3(b",r=", s, b",i=4096")), E_MALFORMED)
+  sfr(t, o, b"sf/order-r-i-s", cat3(b"r=", s, cat3(b",i=4096,s=", salt, b"")), E_MALFORMED)
+  sfr(
+    t,
+    o,
+    b"sf/order-ext-before-i",
+    cat3(b"r=", s, cat3(b",s=", salt, b",x=1,i=4096")),
+    E_MALFORMED
+  )
+  sfr(t, o, b"sf/order-ext-first", cat(b"x=1,", base), E_MALFORMED)
+  sfr(
+    t,
+    o,
+    b"sf/order-r-twice",
+    cat3(b"r=", s, cat3(b",r=", s, cat3(b",s=", salt, b",i=4096"))),
+    E_MALFORMED
+  )
+  sfr(
+    t,
+    o,
+    b"sf/order-s-twice",
+    cat3(b"r=", s, cat3(b",s=", salt, cat3(b",s=", salt, b",i=4096"))),
+    E_MALFORMED
+  )
+  sfr(t, o, b"sf/upper-R", cat(b"R=", subBytes(base, 2u64, base.len - 2u64)), E_MALFORMED)
+  sfr(t, o, b"sf/upper-S", cat3(b"r=", s, cat3(b",S=", salt, b",i=4096")), E_MALFORMED)
+  sfr(t, o, b"sf/upper-I", cat3(b"r=", s, cat3(b",s=", salt, b",I=4096")), E_MALFORMED)
+  sfr(t, o, b"sf/name-not-alpha-1", cat(base, b",1=x"), E_MALFORMED)
+  sfr(t, o, b"sf/name-not-alpha-at", cat(base, b",@=x"), E_MALFORMED)
+  sfr(t, o, b"sf/name-not-alpha-brace", cat(base, b",{=x"), E_MALFORMED)
+  sfr(t, o, b"sf/name-two-letters", cat(base, b",xy=1"), E_MALFORMED)
+  sfr(t, o, b"sf/name-only", cat(base, b",x"), E_MALFORMED)
+  sfr(t, o, b"sf/name-no-equals", cat(base, b",xy"), E_MALFORMED)
+  sfr(t, o, b"sf/trailing-comma", cat(base, b","), E_MALFORMED)
+  sfr(t, o, b"sf/double-comma", cat3(b"r=", s, cat3(b",,s=", salt, b",i=4096")), E_MALFORMED)
+  sfr(t, o, b"sf/leading-comma", cat(b",", base), E_MALFORMED)
+  sfr(t, o, b"sf/commas-only", b",,,", E_MALFORMED)
+  sfr(t, o, b"sf/one-char", b"r", E_MALFORMED)
+  sfr(t, o, b"sf/equals-only", b"=", E_MALFORMED)
+  sfr(t, o, b"sf/eq-first", cat(b"=x,", base), E_MALFORMED)
+  sfr(t, o, b"sf/ext-empty-value", cat(base, b",x="), E_MALFORMED)
+  sfr(t, o, b"sf/ext-empty-value-middle", cat(base, b",x=,y=1"), E_MALFORMED)
+  sfr(t, o, b"sf/ext-nul", cat(base, b",x=a\x00b"), E_MALFORMED)
+  sfr(t, o, b"sf/ext-nul-only", cat(base, b",x=\x00"), E_MALFORMED)
+  sfr(t, o, b"sf/ext-nul-last", cat(base, b",y=1,x=ab\x00"), E_MALFORMED)
+  // extensions after i= are skipped: any other letter, with = inside the value, many of them
+  sfr(t, o, b"sf/ext-ok", cat(base, ext), 0u64)
+  sfr(t, o, b"sf/ext-ok-upper-M", cat(base, b",M=x"), 0u64)
+  sfr(t, o, b"sf/ext-ok-equals", cat(base, b",x=a=b=c"), 0u64)
+  sfr(t, o, b"sf/ext-ok-many", cat(base, b",a=1,b=2,c=3,d=4,e=5,r=6,s=7,i=8"), 0u64)
+  sfr(t, o, b"sf/ext-ok-ctl", cat(base, b",x=\x01\x1f\x7f"), 0u64)
+  // m=
+  sfr(t, o, b"sf/m-first", cat(b"m=x,", base), E_EXTENSION)
+  sfr(t, o, b"sf/m-first-empty", cat(b"m=,", base), E_EXTENSION)
+  sfr(t, o, b"sf/m-alone", b"m=x", E_EXTENSION)
+  sfr(t, o, b"sf/m-last", cat(base, b",m=ext"), E_EXTENSION)
+  sfr(t, o, b"sf/m-middle", cat3(b"r=", s, cat3(b",s=", salt, b",m=x,i=4096")), E_EXTENSION)
+  sfr(t, o, b"sf/m-before-missing", cat3(b"r=", s, b",m=x"), E_EXTENSION)
+  sfr(t, o, b"sf/m-first-before-bad-attribute", b"m=x,,", E_EXTENSION)
+  sfr(t, o, b"sf/bad-attribute-before-m", b"x,m=y", E_MALFORMED)
+  sfr(t, o, b"sf/bad-empty-before-m", b",m=y", E_MALFORMED)
+  sfr(t, o, b"sf/m-letter-only", b"m", E_MALFORMED)
+  sfr(
+    t,
+    o,
+    b"sf/m-between-others-and-order",
+    cat3(b"s=", salt, cat3(b",m=x,r=", s, b",i=4096")),
+    E_EXTENSION
+  )
+  // an empty extension value is checked before the nonce
+  sfr(t, o, b"sf/ext-empty-before-nonce", cat3(b"r=a b,s=", salt, b",i=4096,x="), E_MALFORMED)
+  sfr(t, o, b"sf/order-before-nonce", cat3(b"s=", salt, b",r=a b,i=4096"), E_MALFORMED)
+  sfr(t, o, b"sf/missing-before-nonce", b"r=a b,s=AA==", E_MALFORMED)
+}
+
+fun testNonce(t: &mut Tally, o: &mut Out) {
+  val salt = rfcSalt()
+  val c = rfcNonce()
+  val s = rfcServerNonce()
+  sfr(t, o, b"nonce/ours-only", sfOf(c, salt, b"4096", b""), E_NONCE)
+  sfr(t, o, b"nonce/empty", sfOf(b"", salt, b"4096", b""), E_NONCE)
+  sfr(t, o, b"nonce/shorter", sfOf(b"rOprNGfwEbeRWgbNEkq", salt, b"4096", b""), E_NONCE)
+  sfr(t, o, b"nonce/one-char", sfOf(b"r", salt, b"4096", b""), E_NONCE)
+  sfr(
+    t,
+    o,
+    b"nonce/unrelated",
+    sfOf(b"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", salt, b"4096", b""),
+    E_NONCE
+  )
+  sfr(t, o, b"nonce/case", sfOf(
+    b"RoPRngFWeBErwGBneKQo%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0",
+    salt,
+    b"4096",
+    b""
+  ),
+    E_NONCE)
+  sfr(t, o, b"nonce/in-middle", sfOf(cat(b"x", s), salt, b"4096", b""), E_NONCE)
+  sfr(t, o, b"nonce/last-char", sfOf(
+    b"rOprNGfwEbeRWgbNEkqX%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0",
+    salt,
+    b"4096",
+    b""
+  ),
+    E_NONCE)
+  sfr(t, o, b"nonce/first-char", sfOf(
+    b"XOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0",
+    salt,
+    b"4096",
+    b""
+  ),
+    E_NONCE)
+  sfr(t, o, b"nonce/ours-plus-one", sfOf(cat(c, b"a"), salt, b"4096", b""), 0u64)
+  sfr(t, o, b"nonce/equals-in-value", sfOf(cat(c, b"ab=cd"), salt, b"4096", b""), 0u64)
+  sfr(t, o, b"nonce/server-part-edges", sfOf(cat(c, b"!~+-"), salt, b"4096", b""), 0u64)
+  // the characters of the server part: printable = 0x21-0x2B and 0x2D-0x7E (no comma, which splits)
+  for (b in 0u64 until 256u64) {
+    val ch = pat(1u64, 1u64, b)
+    val msg = sfOf(cat3(c, b"a", cat(ch, b"b")), salt, b"4096", b"")
+    val row = cat(b"nonce/server-char-", b64(ch))
+    if (b == 44u64) {
+      // a comma ends the attribute: "r=<c>a" then an attribute "b" that is none
+      sfr(t, o, row, msg, E_MALFORMED)
+    } else if ((b >= 33u64 && b <= 126u64)) {
+      sfr(t, o, row, msg, 0u64)
+    } else {
+      sfr(t, o, row, msg, E_NONCE)
+    }
+  }
+  // a bad nonce before a bad salt before a bad iteration count
+  sfr(t, o, b"nonce/before-salt", sfOf(b"x", b"", b"0", b""), E_NONCE)
+  sfr(t, o, b"nonce/space-before-salt", sfOf(cat(s, b" "), b"AB==", b"4096", b""), E_NONCE)
+  sfr(t, o, b"nonce/before-iterations", sfOf(c, salt, b"0", b""), E_NONCE)
+  // the combined nonce: 1024 characters accepted, 1025 refused
+  sfr(t, o, b"nonce/1024", sfOf(cat(c, tail(1004u64)), salt, b"4096", b""), 0u64)
+  sfr(t, o, b"nonce/1023", sfOf(cat(c, tail(1003u64)), salt, b"4096", b""), 0u64)
+  sfr(t, o, b"nonce/1025", sfOf(cat(c, tail(1005u64)), salt, b"4096", b""), E_NONCE)
+  sfr(t, o, b"nonce/1030", sfOf(cat(c, tail(1010u64)), salt, b"4096", b""), E_NONCE)
+  sfr(t, o, b"nonce/1500", sfOf(cat(c, tail(1480u64)), salt, b"4096", b""), E_NONCE)
+  sfr(t, o, b"nonce/2000", sfOf(cat(c, tail(1900u64)), salt, b"4096", b""), E_NONCE)
+}
+
+const SALT_SIZES: Array<U64, 12> =
+  [1u64, 2u64, 3u64, 64u64, 759u64, 1021u64, 1022u64, 1023u64, 1024u64,
+    1025u64, 1026u64, 1027u64]
+
+fun testSalt(t: &mut Tally, o: &mut Out) {
+  val s = rfcServerNonce()
+  sfr(t, o, b"salt/empty", sfOf(s, b"", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/one-byte", sfOf(s, b"AA==", b"4096", b""), 0u64)
+  sfr(t, o, b"salt/two-bytes", sfOf(s, b"AAA=", b"4096", b""), 0u64)
+  sfr(t, o, b"salt/three-bytes", sfOf(s, b"AAAA", b"4096", b""), 0u64)
+  sfr(t, o, b"salt/high-bits", sfOf(s, b"/w==", b"4096", b""), 0u64)
+  sfr(t, o, b"salt/plus-slash", sfOf(s, b"+/+/", b"4096", b""), 0u64)
+  sfr(t, o, b"salt/pad-bits-1", sfOf(s, b"AB==", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/pad-bits-2", sfOf(s, b"AAB=", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/pad-bits-3", sfOf(s, b"AAAB", b"4096", b""), 0u64)
+  sfr(t, o, b"salt/pad-bits-4", sfOf(s, b"AAC=", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/pad-bits-5", sfOf(s, b"AAD=", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/pad-bits-6", sfOf(s, b"AAE=", b"4096", b""), 0u64)
+  sfr(t, o, b"salt/pad-bits-7", sfOf(s, b"AAF=", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/pad-bits-8", sfOf(s, b"AAQ=", b"4096", b""), 0u64)
+  sfr(t, o, b"salt/pad-bits-9", sfOf(s, b"AC==", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/pad-bits-10", sfOf(s, b"AQ==", b"4096", b""), 0u64)
+  sfr(t, o, b"salt/pad-bits-11", sfOf(s, b"AR==", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/pad-bits-12", sfOf(s, b"Aa==", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/pad-bits-13", sfOf(s, b"AQ==AQ==", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/length-3", sfOf(s, b"AA=", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/length-2", sfOf(s, b"AA", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/length-5", sfOf(s, b"AAAAA", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/length-6", sfOf(s, b"AAAAAA", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/length-7", sfOf(s, b"AAAAAAA", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/equals-only", sfOf(s, b"====", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/three-equals", sfOf(s, b"A===", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/two-equals", sfOf(s, b"==", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/equals-middle", sfOf(s, b"AA==AAAA", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/equals-start", sfOf(s, b"=AAA", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/equals-third", sfOf(s, b"AA=A", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/url-safe-minus", sfOf(s, b"AA-A", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/url-safe-underscore", sfOf(s, b"AA_A", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/newline", sfOf(s, b"AAAA\n", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/space", sfOf(s, b"AA AAAAA", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/trailing-space", sfOf(s, b"AAAA ", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/nul", sfOf(s, b"AA\x00A", b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/high-byte", sfOf(s, b"AA\xffA", b"4096", b""), E_SALT)
+  // the characters of the alphabet's edges: "@" and "[" are before A and after Z, "`" and "{"
+  // around a-z, "/" and ":" around 0-9
+  val edges = b"@[`{:*."
+  for (k in 0u64 until edges.len) {
+    val ch = rep(edges[k], 1u64)
+    sfr(
+      t,
+      o,
+      cat(b"salt/not-alphabet-", b64(ch)),
+      sfOf(s, cat3(b"AA", ch, b"A"), b"4096", b""),
+      E_SALT
+    )
+  }
+  sfr(
+    t,
+    o,
+    b"salt/every-letter-ok",
+    sfOf(s, b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", b"4096", b""),
+    0u64
+  )
+  sfr(
+    t,
+    o,
+    b"salt/every-letter-ok-2",
+    sfOf(s, b"ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvutsrqponmlkjihgfedcba9876543210/+", b"4096", b""),
+    0u64
+  )
+  // the length of the decoded salt: 1 to 1024 bytes, 1368 characters at the most
+  for (k in 0u64 until SALT_SIZES.len) {
+    val n = SALT_SIZES[k]
+    val row = cat(b"salt/bytes-", b64(pat(2u64, 1u64, n)))
+    val want = if (n <= 1024u64) { 0u64 } else { E_SALT }
+    sfr(t, o, row, sfOf(s, saltOf(n), b"4096", b""), want)
+  }
+  sfr(t, o, b"salt/1368-chars-1024-bytes", sfOf(s, saltOf(1024u64), b"4096", b""), 0u64)
+  sfr(t, o, b"salt/1372-chars", sfOf(s, saltOf(1027u64), b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/1400-chars", sfOf(s, saltOf(1050u64), b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/1500-chars", sfOf(s, saltOf(1125u64), b"4096", b""), E_SALT)
+  // a salt of 1000 characters that is not base64 is E_SALT, never E_SPACE or E_MALFORMED
+  sfr(t, o, b"salt/long-bad", sfOf(s, rep(33u8, 1000u64), b"4096", b""), E_SALT)
+  sfr(t, o, b"salt/long-bad-end", sfOf(s, cat(saltOf(700u64), b"!AAA"), b"4096", b""), E_SALT)
+}
+
+// i= is read digit by digit; no sign, no space, no leading zero, nothing past 2^31 - 1.
+fun testIterations(t: &mut Tally, o: &mut Out) {
+  val s = rfcServerNonce()
+  val salt = rfcSalt()
+  val bad =
+    [b"0", b"", b"00", b"01", b"+1", b"-1", b" 1", b"1 ", b"1.0", b"1e3", b"0x10", b"a", b"1a", b"a1",
+      b"4096\x00", b"\x004096", b"4 096", b"\xd9\xa3"]
+  for (k in 0u64 until bad.len) {
+    sfr(
+      t,
+      o,
+      cat(b"iterations/syntax-", b64(pat(1u64, 1u64, k))),
+      sfOf(s, salt, bad[k], b""),
+      E_ITERATIONS
+    )
+  }
+  sfr(t, o, b"iterations/missing-value", cat3(b"r=", s, cat3(b",s=", salt, b",i=")), E_ITERATIONS)
+  sfr(t, o, b"iterations/one", sfOf(s, salt, b"1", b""), 0u64)
+  sfr(t, o, b"iterations/two", sfOf(s, salt, b"2", b""), 0u64)
+  sfr(t, o, b"iterations/nine", sfOf(s, salt, b"9", b""), 0u64)
+  sfr(t, o, b"iterations/ten", sfOf(s, salt, b"10", b""), 0u64)
+  sfr(t, o, b"iterations/4095", sfOf(s, salt, b"4095", b""), 0u64)
+  // above 2^31 - 1: refused however the count is written, also where a wider count would wrap
+  val big =
+    [b"2147483648", b"2147483649", b"4294967295", b"4294967296", b"4294967297", b"4294971392",
+      b"8589934592", b"9999999999", b"10000000000", b"99999999999", b"1000000000000000000",
+      b"9223372036854775807", b"9223372036854775808", b"9223372036854775809",
+      b"18446744073709551615", b"18446744073709551616", b"18446744073709551617",
+      b"18446744073709555712", b"36893488147419103233", b"99999999999999999999",
+      b"100000000000000000000", b"184467440737095516160", b"340282366920938463463374607431768211456",
+      b"340282366920938463463374607431768215552", b"99999999999999999999999999999999999999999"]
+  for (k in 0u64 until big.len) {
+    val row = cat(b"iterations/over-", b64(pat(1u64, 1u64, k)))
+    sfr(t, o, row, sfOf(s, salt, big[k], b""), E_ITER_RANGE)
+    sfRow(
+      t,
+      o,
+      cat(row, b"-cap-limit"),
+      sfOf(s, salt, big[k], b""),
+      E_ITER_RANGE,
+      1u64,
+      2147483647u64
+    )
+  }
+  // the default cap is 10,000,000, the default floor 1
+  sfr(t, o, b"iterations/default-cap-over", sfOf(s, salt, b"10000001", b""), E_ITER_RANGE)
+  sfr(t, o, b"iterations/default-cap-over-2", sfOf(s, salt, b"20000000", b""), E_ITER_RANGE)
+  sfr(t, o, b"iterations/default-cap", sfOf(s, salt, b"10000000", b""), 0u64)
+  // floor and cap given
+  sfRow(
+    t,
+    o,
+    b"iterations/floor-below",
+    sfOf(s, salt, b"4095", b""),
+    E_ITER_RANGE,
+    4096u64,
+    100000u64
+  )
+  sfRow(t, o, b"iterations/floor-equal", sfOf(s, salt, b"4096", b""), 0u64, 4096u64, 100000u64)
+  sfRow(t, o, b"iterations/floor-above", sfOf(s, salt, b"4097", b""), 0u64, 4096u64, 100000u64)
+  sfRow(t, o, b"iterations/cap-equal", sfOf(s, salt, b"4096", b""), 0u64, 1u64, 4096u64)
+  sfRow(t, o, b"iterations/cap-over", sfOf(s, salt, b"4097", b""), E_ITER_RANGE, 1u64, 4096u64)
+  sfRow(
+    t,
+    o,
+    b"iterations/cap-over-more",
+    sfOf(s, salt, b"100000", b""),
+    E_ITER_RANGE,
+    1u64,
+    4096u64
+  )
+  sfRow(
+    t,
+    o,
+    b"iterations/cap-over-wrap",
+    sfOf(s, salt, b"4294971392", b""),
+    E_ITER_RANGE,
+    1u64,
+    4096u64
+  )
+  sfRow(t, o, b"iterations/cap-over-wrap-64", sfOf(
+    s,
+    salt,
+    b"18446744073709555712",
+    b""
+  ), E_ITER_RANGE,
+    1u64, 4096u64)
+  sfRow(t, o, b"iterations/floor-eq-cap", sfOf(s, salt, b"5", b""), 0u64, 5u64, 5u64)
+  sfRow(t, o, b"iterations/floor-eq-cap-below", sfOf(s, salt, b"4", b""), E_ITER_RANGE, 5u64, 5u64)
+  sfRow(t, o, b"iterations/floor-eq-cap-above", sfOf(s, salt, b"6", b""), E_ITER_RANGE, 5u64, 5u64)
+  sfRow(t, o, b"iterations/floor-only", sfOf(s, salt, b"4", b""), E_ITER_RANGE, 5u64, 0u64)
+  sfRow(t, o, b"iterations/floor-only-ok", sfOf(s, salt, b"5", b""), 0u64, 5u64, 0u64)
+  sfRow(t, o, b"iterations/cap-only", sfOf(s, salt, b"6", b""), E_ITER_RANGE, 0u64, 5u64)
+  sfRow(t, o, b"iterations/cap-only-ok", sfOf(s, salt, b"5", b""), 0u64, 0u64, 5u64)
+  sfRow(t, o, b"iterations/cap-only-one", sfOf(s, salt, b"1", b""), 0u64, 0u64, 5u64)
+  // 2^31 - 1 itself: refused by a cap or a floor that excludes it (a count of 2^31 - 1 is not run)
+  sfRow(t, o, b"iterations/limit-cap-below", sfOf(s, salt, b"2147483647", b""), E_ITER_RANGE, 1u64,
+    2147483646u64)
+  sfRow(t, o, b"iterations/limit-floor-above", sfOf(s, salt, b"2147483646", b""), E_ITER_RANGE,
+    2147483647u64, 2147483647u64)
+  sfRow(t, o, b"iterations/limit-plus-one", sfOf(s, salt, b"2147483648", b""), E_ITER_RANGE, 1u64,
+    2147483647u64)
+  sfRow(t, o, b"iterations/limit-minus-two", sfOf(s, salt, b"2147483645", b""), E_ITER_RANGE, 1u64,
+    2147483644u64)
+  // the salt before the count, the syntax before the range
+  sfr(t, o, b"iterations/salt-first", sfOf(s, b"AB==", b"0", b""), E_SALT)
+  sfr(t, o, b"iterations/salt-first-range", sfOf(s, b"", b"2147483648", b""), E_SALT)
+  sfr(t, o, b"iterations/syntax-first", sfOf(s, salt, b"0", b""), E_ITERATIONS)
+  sfRow(
+    t,
+    o,
+    b"iterations/syntax-before-range",
+    sfOf(s, salt, b"01", b""),
+    E_ITERATIONS,
+    4096u64,
+    8192u64
+  )
+}
+
+// ---- server-final ---------------------------------------------------------------------------
+
+fun g64(): Bytes = b"6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4="
+
+// the 32 bytes of the genuine signature, decoded by hand from g64 (checked by the b64 of selfCheck)
+fun sigBytes(): Bytes = x"eabae24d1062db75a9451ff0b6ea7e98c8546549ff741e672d3251b2397de46e"
+
+fun vOf(sig: &Bytes): Bytes = cat(b"v=", b64(sig))
+
+fun flipped(j: U64, mask: U8): Bytes {
+  var b = sigBytes()
+  b[j] = b[j] ^ mask
+  b
+}
+
+const DOWNGRADE: Array<U8, 35> =
+  [115, 101, 114, 118, 101, 114, 45, 100, 111, 101, 115, 45, 115, 117,
+    112, 112, 111, 114, 116, 45, 99, 104, 97, 110, 110, 101, 108, 45, 98, 105, 110, 100, 105, 110, 103]
+
+fun testServerFinal(t: &mut Tally, o: &mut Out) {
+  val g = vOf(sigBytes())
+  t.check(o, b"final/genuine-text", same(g, rfcServerFinal()))
+  sfin(t, o, b"final/genuine", g, 0u64)
+  sfin(t, o, b"final/ext", cat(g, b",x=1"), 0u64)
+  sfin(t, o, b"final/ext-equals", cat(g, b",x=a=b"), 0u64)
+  sfin(t, o, b"final/ext-many", cat(g, b",y=1,z=2,v=3"), 0u64)
+  sfin(t, o, b"final/ext-ctl", cat(g, b",x=\x01\x7f"), 0u64)
+  sfin(t, o, b"final/ext-512", cat3(g, b",x=", rep(97u8, 512u64 - g.len - 3u64)), 0u64)
+  sfin(t, o, b"final/ext-511", cat3(g, b",x=", rep(97u8, 511u64 - g.len - 3u64)), 0u64)
+  sfin(t, o, b"final/ext-513", cat3(g, b",x=", rep(97u8, 513u64 - g.len - 3u64)), E_MALFORMED)
+  sfin(t, o, b"final/ext-514", cat3(g, b",x=", rep(97u8, 514u64 - g.len - 3u64)), E_MALFORMED)
+  sfin(t, o, b"final/ext-100000", cat3(g, b",x=", rep(97u8, 100000u64)), E_MALFORMED)
+  sfinRow(t, o, b"final/y-genuine", 1u64, genuine(1u64), 0u64, 0u64, 0u64)
+  sfinRow(t, o, b"final/p-genuine", 2u64, genuine(2u64), 0u64, 0u64, 0u64)
+  sfinRow(t, o, b"final/y-with-n-signature", 1u64, g, E_SIGNATURE, 0u64, 0u64)
+  sfinRow(t, o, b"final/p-with-n-signature", 2u64, g, E_SIGNATURE, 0u64, 0u64)
+  sfinRow(t, o, b"final/n-with-y-signature", 0u64, genuine(1u64), E_SIGNATURE, 0u64, 0u64)
+  // the grammar
+  sfin(t, o, b"final/empty", b"", E_MALFORMED)
+  sfin(t, o, b"final/v-only", b"v", E_MALFORMED)
+  sfin(t, o, b"final/v-equals", b"v=", E_MALFORMED)
+  sfin(t, o, b"final/e-equals", b"e=", E_MALFORMED)
+  sfin(t, o, b"final/equals", b"=", E_MALFORMED)
+  sfin(t, o, b"final/comma", b",", E_MALFORMED)
+  sfin(t, o, b"final/upper-V", cat(b"V=", b64(sigBytes())), E_MALFORMED)
+  sfin(t, o, b"final/upper-E", b"E=x", E_MALFORMED)
+  sfin(t, o, b"final/unknown-first", cat(b"x=1,", g), E_MALFORMED)
+  sfin(t, o, b"final/unknown-first-e", b"x=1,e=y", E_MALFORMED)
+  sfin(t, o, b"final/r-first", cat(b"r=a,", g), E_MALFORMED)
+  sfin(t, o, b"final/trailing-comma", cat(g, b","), E_MALFORMED)
+  sfin(t, o, b"final/double-comma", cat(g, b",,x=1"), E_MALFORMED)
+  sfin(t, o, b"final/ext-no-equals", cat(g, b",x"), E_MALFORMED)
+  sfin(t, o, b"final/ext-empty", cat(g, b",x="), E_MALFORMED)
+  sfin(t, o, b"final/ext-nul", cat(g, b",x=\x00"), E_MALFORMED)
+  sfin(t, o, b"final/ext-name-digit", cat(g, b",1=x"), E_MALFORMED)
+  sfin(t, o, b"final/ext-name-two", cat(g, b",xy=1"), E_MALFORMED)
+  sfin(t, o, b"final/leading-comma", cat(b",", g), E_MALFORMED)
+  sfin(t, o, b"final/e-then-bad-attribute", b"e=x,y", E_MALFORMED)
+  sfin(t, o, b"final/e-then-empty-ext", b"e=x,y=", E_MALFORMED)
+  sfin(t, o, b"final/e-then-nul-ext", b"e=x,y=\x00", E_MALFORMED)
+  sfin(t, o, b"final/e-nul", b"e=a\x00b", E_MALFORMED)
+  sfin(t, o, b"final/v-nul", cat(b"v=", cat(b64(sigBytes()), b"\x00")), E_MALFORMED)
+  // the signature: canonical base64 of 32 bytes that match
+  val text = b64(sigBytes())
+  sfin(t, o, b"final/v-no-pad", cat(b"v=", subBytes(text, 0u64, 43u64)), E_MALFORMED)
+  sfin(t, o, b"final/v-two-pad", cat3(b"v=", subBytes(text, 0u64, 43u64), b"=="), E_MALFORMED)
+  sfin(t, o, b"final/v-pad-bits-1", cat3(b"v=", subBytes(text, 0u64, 42u64), b"5="), E_MALFORMED)
+  sfin(t, o, b"final/v-pad-bits-2", cat3(b"v=", subBytes(text, 0u64, 42u64), b"6="), E_MALFORMED)
+  sfin(t, o, b"final/v-pad-bits-3", cat3(b"v=", subBytes(text, 0u64, 42u64), b"7="), E_MALFORMED)
+  sfin(
+    t,
+    o,
+    b"final/v-last-char-other",
+    cat3(b"v=", subBytes(text, 0u64, 42u64), b"A="),
+    E_SIGNATURE
+  )
+  sfin(t, o, b"final/v-newline", cat(g, b"\n"), E_MALFORMED)
+  sfin(t, o, b"final/v-space-before", cat(b"v= ", text), E_MALFORMED)
+  sfin(t, o, b"final/v-space-after", cat(g, b" "), E_MALFORMED)
+  sfin(
+    t,
+    o,
+    b"final/v-url-safe",
+    cat(b"v=", cat(subBytes(text, 0u64, 20u64), cat(b"-", subBytes(text, 21u64, 23u64)))),
+    E_MALFORMED
+  )
+  sfin(
+    t,
+    o,
+    b"final/v-illegal",
+    cat(b"v=", cat(subBytes(text, 0u64, 10u64), cat(b"!", subBytes(text, 11u64, 33u64)))),
+    E_MALFORMED
+  )
+  sfin(
+    t,
+    o,
+    b"final/v-high-byte",
+    cat(b"v=", cat(subBytes(text, 0u64, 10u64), cat(b"\xff", subBytes(text, 11u64, 33u64)))),
+    E_MALFORMED
+  )
+  for (n in 0u64 until 70u64) {
+    if (n != 32u64) {
+      sfin(
+        t,
+        o,
+        cat(b"final/v-bytes-", b64(pat(1u64, 1u64, n))),
+        vOf(pat(n, 1u64, 0u64)),
+        E_MALFORMED
+      )
+    }
+  }
+  sfin(t, o, b"final/v-zeros", vOf(rep(0u8, 32u64)), E_SIGNATURE)
+  sfin(t, o, b"final/v-ones", vOf(rep(255u8, 32u64)), E_SIGNATURE)
+  // a wrong signature in any byte, any of a bit and the whole byte
+  for (j in 0u64 until 32u64) {
+    val row = cat(b"final/mismatch-byte-", b64(pat(1u64, 1u64, j)))
+    sfin(t, o, cat(row, b"-01"), vOf(flipped(j, 1u8)), E_SIGNATURE)
+    sfin(t, o, cat(row, b"-80"), vOf(flipped(j, 128u8)), E_SIGNATURE)
+    sfin(t, o, cat(row, b"-ff"), vOf(flipped(j, 255u8)), E_SIGNATURE)
+  }
+  // e=
+  sfin2(t, o, b"final/e-invalid-proof", b"e=invalid-proof", E_SERVER, 2u64, 13u64)
+  sfin2(t, o, b"final/e-one", b"e=x", E_SERVER, 2u64, 1u64)
+  sfin2(t, o, b"final/e-ext", b"e=x,y=1", E_SERVER, 2u64, 1u64)
+  sfin2(t, o, b"final/e-equals", b"e=a=b", E_SERVER, 2u64, 3u64)
+  sfin2(t, o, b"final/e-ctl", b"e=a\x01b", E_SERVER, 2u64, 3u64)
+  sfin2(t, o, b"final/e-high", b"e=\xc3\xa9", E_SERVER, 2u64, 2u64)
+  sfin2(t, o, b"final/e-512", cat(b"e=", rep(97u8, 510u64)), E_SERVER, 2u64, 510u64)
+  sfin(t, o, b"final/e-513", cat(b"e=", rep(97u8, 511u64)), E_MALFORMED)
+  sfin2(t, o, b"final/e-then-v", cat3(b"e=x,", g, b""), E_SERVER, 2u64, 1u64)
+  sfin2(t, o, b"final/e-then-bad-v", b"e=x,v=!", E_SERVER, 2u64, 1u64)
+  sfin2(t, o, b"final/e-twice", b"e=x,e=yy", E_SERVER, 2u64, 1u64)
+  sfin2(t, o, b"final/v-then-e", cat(g, b",e=other"), E_SERVER, 49u64, 5u64)
+  sfin2(t, o, b"final/v-then-e-twice", cat(g, b",e=a,e=bb"), E_SERVER, 49u64, 1u64)
+  sfin2(t, o, b"final/v-then-ext-then-e", cat(g, b",x=1,e=bb"), E_SERVER, 53u64, 2u64)
+  sfin2(t, o, b"final/bad-v-then-e", b"v=!,e=x", E_SERVER, 6u64, 1u64)
+  sfin2(t, o, b"final/short-v-then-e", b"v=AAAA,e=x", E_SERVER, 9u64, 1u64)
+  sfin2(t, o, b"final/wrong-v-then-e", cat(vOf(flipped(0u64, 1u8)), b",e=x"), E_SERVER, 49u64, 1u64)
+  sfin(t, o, b"final/v-then-empty-e", cat(g, b",e="), E_MALFORMED)
+  // m= at any position fails the exchange (RFC 5802 §5.1), after the grammar and before e= and v=
+  sfin(t, o, b"final/m-after-v", cat(g, b",m=1"), E_EXTENSION)
+  sfin(t, o, b"final/m-first", cat(b"m=1,", g), E_EXTENSION)
+  sfin(t, o, b"final/m-after-ext", cat(g, b",x=1,m=1"), E_EXTENSION)
+  sfin(t, o, b"final/e-then-m", b"e=other-error,m=1", E_EXTENSION)
+  sfin(t, o, b"final/m-alone", b"m=1", E_EXTENSION)
+  sfin(t, o, b"final/m-wrong-v", cat(vOf(flipped(0u64, 1u8)), b",m=1"), E_EXTENSION)
+  sfinRow(
+    t,
+    o,
+    b"final/downgrade-y-then-m",
+    1u64,
+    cat3(b"e=", DOWNGRADE, b",m=1"),
+    E_EXTENSION,
+    0u64,
+    0u64
+  )
+  sfin(t, o, b"final/m-without-value", cat(g, b",m"), E_MALFORMED)
+  sfin(t, o, b"final/m-empty-value", cat(g, b",m="), E_MALFORMED)
+  sfin(t, o, b"final/e-then-m-empty", b"e=other-error,m=", E_MALFORMED)
+  sfin(t, o, b"final/upper-M", cat(g, b",M=1"), 0u64)
+  // the downgrade: exactly this value, after y,, only
+  val dg = cat(b"e=", DOWNGRADE)
+  sfinRow(t, o, b"final/downgrade-y", 1u64, dg, E_DOWNGRADE, 2u64, 35u64)
+  sfinRow(t, o, b"final/downgrade-y-ext", 1u64, cat(dg, b",x=1"), E_DOWNGRADE, 2u64, 35u64)
+  sfinRow(t, o, b"final/downgrade-n", 0u64, dg, E_SERVER, 2u64, 35u64)
+  sfinRow(t, o, b"final/downgrade-p", 2u64, dg, E_SERVER, 2u64, 35u64)
+  sfinRow(t, o, b"final/downgrade-y-longer", 1u64, cat(dg, b"X"), E_SERVER, 2u64, 36u64)
+  sfinRow(
+    t,
+    o,
+    b"final/downgrade-y-shorter",
+    1u64,
+    subBytes(dg, 0u64, 36u64),
+    E_SERVER,
+    2u64,
+    34u64
+  )
+  sfinRow(t, o, b"final/downgrade-y-prefixed", 1u64, cat(b"e=X", DOWNGRADE), E_SERVER, 2u64, 36u64)
+  sfinRow(
+    t,
+    o,
+    b"final/downgrade-y-upper",
+    1u64,
+    cat(b"e=S", subBytes(DOWNGRADE, 1u64, 34u64)),
+    E_SERVER,
+    2u64,
+    35u64
+  )
+  sfinRow(
+    t,
+    o,
+    b"final/downgrade-y-last",
+    1u64,
+    cat(subBytes(dg, 0u64, 36u64), b"G"),
+    E_SERVER,
+    2u64,
+    35u64
+  )
+  sfinRow(t, o, b"final/y-other-error", 1u64, b"e=other-error", E_SERVER, 2u64, 11u64)
+  sfinRow(t, o, b"final/y-v-ok-ext", 1u64, cat(genuine(1u64), b",x=1"), 0u64, 0u64, 0u64)
+}
+
+fun sfin2(t: &mut Tally, o: &mut Out, row: &Bytes, msg: &Bytes, want: U64, evOff: U64, evLen: U64) {
+  sfinRow(t, o, row, 0u64, msg, want, evOff, evLen)
+}
+
+// ---- E_SPACE on RFC 7677's exchange: nothing changes, the retry gives the record's messages -
+
+fun testSpaceRetry(t: &mut Tally, o: &mut Out) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  var ev = newEv()
+  t.check(o, b"space/init", sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+  // start: one byte short, then shorter ones, then a refusal that is not E_SPACE does not
+  // happen: the same call with enough space writes the record's client-first
+  val cf1 = rfcClientFirst()
+  for (k in 0u64 until 3u64) {
+    val st0 = st
+    val pb0 = pb
+    val ks0 = ksBytes(ks)
+    var ob = canary(OUTBUF)
+    val n =
+      scramStartNonce(st, pb, ks, ob.sub(0u64, cf1.len - 1u64), rfcNonce(), b"user", b"pencil",
+        SCRAM_GS2_N, b"", b"")
+    t.check(o, b"space/start-short", n == E_SPACE)
+    t.check(o, b"space/start-short-out", allOf(ob, 0xA5u8))
+    keptRow(t, o, b"space/start-short", st, pb, ks, st0, pb0, ks0)
+    var ob0 = canary(OUTBUF)
+    val n0 = scramStartNonce(st, pb, ks, ob0.sub(0u64, 0u64), rfcNonce(), b"user", b"pencil",
+      SCRAM_GS2_N, b"", b"")
+    t.check(o, b"space/start-zero", n0 == E_SPACE && allOf(ob0, 0xA5u8))
+    keptRow(t, o, b"space/start-zero", st, pb, ks, st0, pb0, ks0)
+  }
+  var ob = canary(OUTBUF)
+  val n1 =
+    scramStartNonce(st, pb, ks, ob.sub(0u64, OUTBIG), rfcNonce(), b"user", b"pencil", SCRAM_GS2_N,
+      b"", b"")
+  t.check(o, b"space/start-retry", n1 == cf1.len && same(ob.sub(0u64, n1), cf1))
+  // server-first
+  val cf2 = rfcClientFinal()
+  for (k in 0u64 until 3u64) {
+    val st0 = st
+    val pb0 = pb
+    val ks0 = ksBytes(ks)
+    var ob2 = canary(OUTBUF)
+    val n = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, cf2.len - 1u64), rfcServerFirst())
+    t.check(o, b"space/server-first-short", n == E_SPACE && allOf(ob2, 0xA5u8))
+    keptRow(t, o, b"space/server-first-short", st, pb, ks, st0, pb0, ks0)
+    t.check(o, b"space/server-first-short-key", ksNonzero(ks, 0u64, 64u64) > 0u64)
+    var ob3 = canary(OUTBUF)
+    val n3 = sasl_scram_server_first(st, pb, ks, ob3.sub(0u64, 0u64), rfcServerFirst())
+    t.check(o, b"space/server-first-zero", n3 == E_SPACE && allOf(ob3, 0xA5u8))
+    keptRow(t, o, b"space/server-first-zero", st, pb, ks, st0, pb0, ks0)
+  }
+  var ob4 = canary(OUTBUF)
+  val n2 = sasl_scram_server_first(st, pb, ks, ob4.sub(0u64, cf2.len), rfcServerFirst())
+  t.check(o, b"space/server-first-retry", n2 == cf2.len && same(ob4.sub(0u64, n2), cf2))
+  if (n2 == cf2.len) {
+    t.check(o, b"space/server-first-retry-tail", allOf(ob4.sub(n2, OUTBUF - n2), 0xA5u8))
+  }
+  t.check(o, b"space/final", sasl_scram_server_final(st, pb, ks, rfcServerFinal(), ev) == 0u64)
+  t.check(o, b"space/verified", sasl_scram_verified(st) && sasl_scram_error(st) == 0u64)
+  // a call that is wrong in its message and short in its out: the message's code, not E_SPACE,
+  // and the exchange is over
+  var st2 = newSt()
+  var pb2 = newPb()
+  var ks2 = newKs()
+  t.check(o, b"space/second-start", rfcStart(st2, pb2, ks2, 0u64, 0u64, 0u64) == 32u64)
+  val st20 = st2
+  val pb20 = pb2
+  var ob5 = canary(OUTBUF)
+  val n5 = sasl_scram_server_first(st2, pb2, ks2, ob5.sub(0u64, 0u64), b"")
+  t.check(o, b"space/malformed-short", n5 == E_MALFORMED && allOf(ob5, 0xA5u8))
+  endedRow(t, o, b"space/malformed-short", st2, pb2, ks2, st20, pb20, E_MALFORMED)
+  var st3 = newSt()
+  var pb3 = newPb()
+  var ks3 = newKs()
+  t.check(o, b"space/third-start", rfcStart(st3, pb3, ks3, 0u64, 0u64, 0u64) == 32u64)
+  val st30 = st3
+  val pb30 = pb3
+  var ob6 = canary(OUTBUF)
+  val n6 = sasl_scram_server_first(st3, pb3, ks3, ob6.sub(0u64, 5u64),
+    sfOf(b"rOprNGfwEbeRWgbNEkqO", rfcSalt(), b"4096", b""))
+  t.check(o, b"space/nonce-short", n6 == E_NONCE && allOf(ob6, 0xA5u8))
+  endedRow(t, o, b"space/nonce-short", st3, pb3, ks3, st30, pb30, E_NONCE)
+}
+
+// ---- the phases -----------------------------------------------------------------------------
+
+// A call out of order: phase 1 (after init), 2 (start), 3 (server-first), 4 (success) or 5 (ended
+// by E_NONCE), then call 1 (start), 2 (server-first) or 3 (server-final): E_STATE, nothing written,
+// and the exchange is over, with the first error kept.
+fun phaseRow(t: &mut Tally, o: &mut Out, phase: U64, call: U64) {
+  val row = cat3(b"phase/", b64(pat(1u64, 1u64, phase)), b64(pat(1u64, 1u64, call)))
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  var ev = newEv()
+  t.check(o, cat(row, b"/setup"), mk(st, pb, ks, phase))
+  t.check(o, cat(row, b"/verified-before"), sasl_scram_verified(st) == (phase == 4u64))
+  val st0 = st
+  val pb0 = pb
+  var ob = canary(OUTBUF)
+  val n = if (call == 1u64) {
+    sasl_scram_start(st, pb, ks, ob.sub(0u64, OUTBIG), pat(18u64, 1u64, 0u64), b"user", b"pencil",
+      SCRAM_GS2_N, b"", b"")
+  } else if (call == 2u64) {
+    sasl_scram_server_first(st, pb, ks, ob.sub(0u64, OUTBIG), rfcServerFirst())
+  } else {
+    sasl_scram_server_final(st, pb, ks, rfcServerFinal(), ev)
+  }
+  val code = if (phase == 5u64) { E_NONCE } else { E_STATE }
+  t.check(o, cat(row, b"/result"), n == E_STATE)
+  t.check(o, cat(row, b"/out"), allOf(ob, 0xA5u8))
+  t.check(o, cat(row, b"/ev"), evIntact(ev))
+  t.check(o, cat(row, b"/error"), sasl_scram_error(st) == code)
+  t.check(o, cat(row, b"/verified"), !sasl_scram_verified(st))
+  t.check(o, cat(row, b"/ks"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+  t.check(o, cat(row, b"/pb"), same(pb, pb0))
+  t.check(o, cat(row, b"/st"), stSameBut(st, st0, 1u64, 2u64))
+  deadRow(t, o, row, st, pb, ks, code)
+}
+
+fun testPhases(t: &mut Tally, o: &mut Out) {
+  for (phase in 1u64 until 6u64) {
+    for (call in 1u64 until 4u64) {
+      val legit = (phase == 1u64 && call == 1u64) || (phase == 2u64 && call == 2u64) ||
+        (phase == 3u64 && call == 3u64)
+      if (!legit) { phaseRow(t, o, phase, call) }
+    }
+  }
+  // a success is not left standing by a later call, a failure is not either way
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  t.check(o, b"phase/done", mk(st, pb, ks, 4u64))
+  t.check(o, b"phase/done-verified", sasl_scram_verified(st) && sasl_scram_error(st) == 0u64)
+  t.check(o, b"phase/done-ks", ksNonzero(ks, 0u64, 128u64) == 0u64)
+  t.check(o, b"phase/done-verified-again", sasl_scram_verified(st))
+  // a wrong signature: verified stays false, whatever follows
+  var st2 = newSt()
+  var pb2 = newPb()
+  var ks2 = newKs()
+  var ev = newEv()
+  t.check(o, b"phase/wrong-v", mk(st2, pb2, ks2, 3u64))
+  val n = sasl_scram_server_final(st2, pb2, ks2, vOf(flipped(31u64, 1u8)), ev)
+  t.check(o, b"phase/wrong-v-result", n == E_SIGNATURE && !sasl_scram_verified(st2))
+  val n2 = sasl_scram_server_final(st2, pb2, ks2, rfcServerFinal(), ev)
+  t.check(o, b"phase/wrong-v-then-genuine", n2 == E_STATE && !sasl_scram_verified(st2))
+  t.check(o, b"phase/wrong-v-error", sasl_scram_error(st2) == E_SIGNATURE)
+}
+
+// ---- memory that sasl_scram_init did not make -----------------------------------------------
+
+// Every step on st, pb, ks gives E_STATE and writes nothing: not st, pb, ks, out or ev.
+fun noMagicRow(t: &mut Tally, o: &mut Out, row: &Bytes, st: &mut Array<U64, 32>,
+  pb: &mut Array<U8, 4224>, ks: &mut Array<Secret<U8>, 128>) {
+  val st0 = st
+  val pb0 = pb
+  val ks0 = ksBytes(ks)
+  var ob1 = canary(OUTBUF)
+  var ob2 = canary(OUTBUF)
+  var ev = newEv()
+  val r1 = sasl_scram_start(st, pb, ks, ob1.sub(0u64, OUTBIG), pat(18u64, 1u64, 0u64), b"user",
+    b"pencil", SCRAM_GS2_N, b"", b"")
+  val r2 = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, OUTBIG), rfcServerFirst())
+  val r3 = sasl_scram_server_final(st, pb, ks, rfcServerFinal(), ev)
+  t.check(o, cat(row, b"/start"), r1 == E_STATE)
+  t.check(o, cat(row, b"/server-first"), r2 == E_STATE)
+  t.check(o, cat(row, b"/server-final"), r3 == E_STATE)
+  // the arguments are wrong too: the state is checked first
+  var ob3 = canary(OUTBUF)
+  val r4 = sasl_scram_start(st, pb, ks, ob3.sub(0u64, 0u64), b"", rep(1u8, 300u64), x"01", 9u64,
+    b"x", b"y")
+  t.check(o, cat(row, b"/start-bad-arguments"), r4 == E_STATE)
+  var ev2 = newEv()
+  val r5 = sasl_scram_server_final(st, pb, ks, b"", ev2)
+  t.check(o, cat(row, b"/server-final-empty"), r5 == E_STATE && evIntact(ev2))
+  val r6 = sasl_scram_server_first(st, pb, ks, ob3.sub(0u64, 0u64), b"")
+  t.check(o, cat(row, b"/server-first-empty"), r6 == E_STATE)
+  t.check(o, cat(row, b"/out"), allOf(ob1, 0xA5u8) && allOf(ob2, 0xA5u8) && allOf(ob3, 0xA5u8))
+  t.check(o, cat(row, b"/ev"), evIntact(ev))
+  t.check(o, cat(row, b"/st"), same(stBytes(st), stBytes(st0)))
+  t.check(o, cat(row, b"/pb"), same(pb, pb0))
+  t.check(o, cat(row, b"/ks"), same(ksBytes(ks), ks0))
+  t.check(o, cat(row, b"/verified"), !sasl_scram_verified(st))
+  t.check(o, cat(row, b"/error"), sasl_scram_error(st) == E_STATE)
+}
+
+fun testNoMagic(t: &mut Tally, o: &mut Out) {
+  var z = [0u64; 32]
+  var zp = [0u8; 4224]
+  var zk: Array<Secret<U8>, 128> = [0; 128]
+  noMagicRow(t, o, b"nomagic/zeroed", z, zp, zk)
+  var a = newSt()
+  var ap = newPb()
+  var ak = newKs()
+  noMagicRow(t, o, b"nomagic/a5", a, ap, ak)
+  // st zero, pb and ks full of data
+  var z2 = [0u64; 32]
+  var ap2 = newPb()
+  var ak2 = newKs()
+  noMagicRow(t, o, b"nomagic/st-zero-rest-a5", z2, ap2, ak2)
+  // a real state with one bit of the first word flipped: no magic
+  for (b in 0u64 until 64u64) {
+    var st = newSt()
+    var pb = newPb()
+    var ks = newKs()
+    t.check(o, cat(b"nomagic/setup-", b64(pat(1u64, 1u64, b))), mk(st, pb, ks, 3u64))
+    st[0u64] = st[0u64] ^ (1u64 << b)
+    noMagicRow(t, o, cat(b"nomagic/bit-", b64(pat(1u64, 1u64, b))), st, pb, ks)
+  }
+  // a state of phase success whose magic is gone is not verified
+  var sd = newSt()
+  var pd = newPb()
+  var kd = newKs()
+  t.check(o, b"nomagic/done-setup", mk(sd, pd, kd, 4u64) && sasl_scram_verified(sd))
+  sd[0u64] = 0u64
+  t.check(o, b"nomagic/done-verified", !sasl_scram_verified(sd))
+  t.check(o, b"nomagic/done-error", sasl_scram_error(sd) == E_STATE)
+  // a word of 0xA5 in the place of a live state's first word
+  var sw = newSt()
+  var pw = newPb()
+  var kw = newKs()
+  t.check(o, b"nomagic/word-setup", mk(sw, pw, kw, 2u64))
+  sw[0u64] = A5W
+  noMagicRow(t, o, b"nomagic/word-a5", sw, pw, kw)
+  // wipe leaves no magic
+  var sx = newSt()
+  var px = newPb()
+  var kx = newKs()
+  t.check(o, b"nomagic/wipe-setup", mk(sx, px, kx, 3u64))
+  sasl_scram_wipe(sx, px, kx)
+  noMagicRow(t, o, b"nomagic/after-wipe", sx, px, kx)
+}
+
+// ---- wipe, sizes ----------------------------------------------------------------------------
+
+fun wipeRow(t: &mut Tally, o: &mut Out, phase: U64) {
+  val row = cat(b"wipe/phase-", b64(pat(1u64, 1u64, phase)))
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  t.check(o, cat(row, b"/setup"), mk(st, pb, ks, phase))
+  sasl_scram_wipe(st, pb, ks)
+  t.check(o, cat(row, b"/st"), wordsZero(st, 0u64, 32u64))
+  t.check(o, cat(row, b"/pb"), allOf(pb, 0u8))
+  t.check(o, cat(row, b"/ks"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+  t.check(o, cat(row, b"/verified"), !sasl_scram_verified(st))
+  t.check(o, cat(row, b"/error"), sasl_scram_error(st) == E_STATE)
+}
+
+fun testWipe(t: &mut Tally, o: &mut Out) {
+  for (phase in 1u64 until 6u64) { wipeRow(t, o, phase) }
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  sasl_scram_wipe(st, pb, ks)
+  t.check(
+    o,
+    b"wipe/junk",
+    wordsZero(st, 0u64, 32u64) && allOf(pb, 0u8) && ksNonzero(ks, 0u64, 128u64) == 0u64
+  )
+  var v = [A5W; 4]
+  sasl_scram_state_size(v)
+  t.check(o, b"size/st", v[0u64] == 32u64)
+  t.check(o, b"size/pb", v[1u64] == 4224u64)
+  t.check(o, b"size/ks", v[2u64] == 128u64)
+  t.check(o, b"size/out", v[3u64] == 1212u64)
+  t.check(
+    o,
+    b"size/abi",
+    v[0u64] == 32u64 && SCRAM_OUT_MAX == 1212u64 && PB_BYTES == 4224u64 && KS_BYTES == 128u64 &&
+      ST_WORDS == 32u64
+  )
+}
+
+// ---- the client-final's c= for every header -------------------------------------------------
+
+// start with header hdr (gs2, name, data), then RFC 7677's server-first: client-final is
+// c=<base64 of header and data>,r=<combined nonce>,p=<44 characters>.
+fun cRow(t: &mut Tally, o: &mut Out, row: &Bytes, gs2: U64, cbn: &Bytes, cbd: &Bytes, hdr: &Bytes) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  t.check(o, cat(row, b"/init"), sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+  var ob = canary(OUTBUF)
+  val n1 =
+    scramStartNonce(st, pb, ks, ob.sub(0u64, OUTBIG), rfcNonce(), b"user", b"pencil", gs2, cbn, cbd)
+  t.check(o, cat(row, b"/start"), n1 < SASL_ERR)
+  var ob2 = canary(OUTBUF)
+  val n2 = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, OUTBIG), rfcServerFirst())
+  val pre = cat3(cat3(b"c=", b64(cat(hdr, cbd)), b",r="), rfcServerNonce(), b",p=")
+  t.check(o, cat(row, b"/length"), n2 == pre.len + 44u64)
+  if (n2 == pre.len + 44u64) {
+    t.check(o, cat(row, b"/prefix"), same(ob2.sub(0u64, pre.len), pre))
+    t.check(o, cat(row, b"/tail"), allOf(ob2.sub(n2, OUTBUF - n2), 0xA5u8))
+  }
+}
+
+fun testClientFinal(t: &mut Tally, o: &mut Out) {
+  cRow(t, o, b"cfinal/n", SCRAM_GS2_N, b"", b"", b"n,,")
+  cRow(t, o, b"cfinal/y", SCRAM_GS2_Y, b"", b"", b"y,,")
+  for (k in 1u64 until 65u64) {
+    cRow(t, o, cat(
+      b"cfinal/p-data-",
+      b64(pat(1u64, 1u64, k))
+    ), SCRAM_GS2_P, b"tls-server-end-point",
+      pat(k, 7u64, 3u64), b"p=tls-server-end-point,,")
+  }
+  for (k in 1u64 until 33u64) {
+    val nm = rep(98u8, k)
+    cRow(t, o, cat(
+      b"cfinal/p-name-",
+      b64(pat(1u64, 1u64, k))
+    ), SCRAM_GS2_P, nm, pat(5u64, 7u64, 3u64),
+      cat3(b"p=", nm, b",,"))
+  }
+}
+
+// ---- the longest messages, at once ----------------------------------------------------------
+
+fun testMaxima(t: &mut Tally, o: &mut Out) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  val nm = b"tls-server-end-point-padded-0000"
+  val d64 = pat(64u64, 1u64, 192u64)
+  val e64 = pat(64u64, 1u64, 0u64)
+  t.check(o, b"max/init", sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+  var ob = canary(OUTBUF)
+  val n1 = sasl_scram_start(st, pb, ks, ob.sub(0u64, 894u64), e64, commas(255u64), b"pencil",
+    SCRAM_GS2_P, nm, d64)
+  t.check(o, b"max/client-first", n1 == 894u64)
+  val cn = b64(e64)
+  t.check(o, b"max/client-nonce", cn.len == 88u64)
+  val comb = cat(cn, tail(936u64))
+  val msg = cat3(b"r=", comb, cat3(b",s=", saltOf(759u64), b",i=4096"))
+  t.check(o, b"max/server-first-2048", msg.len == 2048u64)
+  val hd = cat(b"p=tls-server-end-point-padded-0000,,", d64)
+  val pre = cat3(cat3(b"c=", b64(hd), b",r="), comb, b",p=")
+  t.check(o, b"max/client-final-1212", pre.len + 44u64 == 1212u64)
+  val st0 = st
+  val pb0 = pb
+  val ks0 = ksBytes(ks)
+  var ob2 = canary(OUTBUF)
+  val s1 = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, 1211u64), msg)
+  t.check(o, b"max/short", s1 == E_SPACE && allOf(ob2, 0xA5u8))
+  keptRow(t, o, b"max/short", st, pb, ks, st0, pb0, ks0)
+  val s2 = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, 1212u64), msg)
+  t.check(o, b"max/exact", s2 == 1212u64)
+  if (s2 == 1212u64) {
+    t.check(o, b"max/prefix", same(ob2.sub(0u64, pre.len), pre))
+    t.check(o, b"max/tail", allOf(ob2.sub(1212u64, OUTBUF - 1212u64), 0xA5u8))
+  }
+  t.check(o, b"max/verified", !sasl_scram_verified(st) && sasl_scram_error(st) == 0u64)
+  // the longest server-first with a longer salt is refused, never E_SPACE
+  var st2 = newSt()
+  var pb2 = newPb()
+  var ks2 = newKs()
+  t.check(o, b"max/init-2", sasl_scram_init(st2, pb2, ks2, 0u64, 0u64, 0u64) == 0u64)
+  var ob3 = canary(OUTBUF)
+  val m1 = sasl_scram_start(st2, pb2, ks2, ob3.sub(0u64, 894u64), e64, commas(255u64), b"pencil",
+    SCRAM_GS2_P, nm, d64)
+  t.check(o, b"max/client-first-2", m1 == 894u64)
+  val big = cat3(b"r=", cn, cat3(b"x,s=", saltOf(1026u64), b",i=4096"))
+  var ob4 = canary(OUTBUF)
+  val m2 = sasl_scram_server_first(st2, pb2, ks2, ob4.sub(0u64, 1212u64), big)
+  t.check(o, b"max/salt-1026", m2 == E_SALT && allOf(ob4, 0xA5u8))
+}
+
+// ---- sasl_saslprep --------------------------------------------------------------------------
+
+fun prepRow(
+  t: &mut Tally,
+  o: &mut Out,
+  row: &Bytes,
+  inp: &Bytes,
+  flags: U64,
+  outLen: U64,
+  want: U64
+) {
+  var a: Array<Secret<U8>, 4200> = [0xA5; 4200]
+  val n = sasl_saslprep(a.sub(0u64, outLen), inp, flags)
+  t.check(o, cat(row, b"/result"), n == want)
+  val all = revealN(a, 4200u64)
+  if (want < SASL_ERR && n == want && want == inp.len) {
+    t.check(o, cat(row, b"/bytes"), same(all.sub(0u64, n), inp))
+    t.check(o, cat(row, b"/tail"), allOf(all.sub(n, 4200u64 - n), 0xA5u8))
+  } else {
+    t.check(o, cat(row, b"/untouched"), allOf(all, 0xA5u8))
+  }
+}
+
+const BAD_FLAGS: Array<U64, 12> = [2u64, 3u64, 4u64, 5u64, 7u64, 8u64, 16u64, 256u64, 4294967296u64,
+  0x8000_0000_0000_0000u64, 0xFFFF_FFFF_FFFF_FFFEu64, 0xFFFF_FFFF_FFFF_FFFFu64]
+
+fun testSaslprep(t: &mut Tally, o: &mut Out) {
+  // the size: n bytes for n input bytes
+  t.check(o, b"prep/out-max-0", sasl_saslprep_out_max(0u64) == 0u64)
+  t.check(o, b"prep/out-max-1", sasl_saslprep_out_max(1u64) == 1u64)
+  t.check(o, b"prep/out-max-6", sasl_saslprep_out_max(6u64) == 6u64)
+  t.check(o, b"prep/out-max-4096", sasl_saslprep_out_max(4096u64) == 4096u64)
+  t.check(o, b"prep/out-max-2^32", sasl_saslprep_out_max(4294967296u64) == 4294967296u64)
+  t.check(
+    o,
+    b"prep/out-max-2^61",
+    sasl_saslprep_out_max(0x2000_0000_0000_0000u64) == 0x2000_0000_0000_0000u64
+  )
+  t.check(o, b"prep/out-max-max", sasl_saslprep_out_max(NONE) == NONE)
+  // every byte alone, both flags, out of 1, of 0 and of 10
+  for (c in 0u64 until 256u64) {
+    val b = pat(1u64, 1u64, c)
+    val code = if (c < 32u64 || c == 127u64) {
+      E_PREP_PROHIBITED
+    } else if (c >= 128u64) {
+      E_PREP_NON_ASCII
+    } else {
+      0u64
+    }
+    for (f in 0u64 until 2u64) {
+      val row = cat3(b"prep/byte-", b64(b), cat(b"-flag-", b64(pat(1u64, 1u64, f))))
+      if (code == 0u64) {
+        prepRow(t, o, cat(row, b"-out1"), b, f, 1u64, 1u64)
+        prepRow(t, o, cat(row, b"-out0"), b, f, 0u64, E_SPACE)
+        prepRow(t, o, cat(row, b"-out10"), b, f, 10u64, 1u64)
+      } else {
+        prepRow(t, o, cat(row, b"-out1"), b, f, 1u64, code)
+        prepRow(t, o, cat(row, b"-out0"), b, f, 0u64, code)
+        prepRow(t, o, cat(row, b"-out10"), b, f, 10u64, code)
+      }
+    }
+  }
+  // an unknown flag first: E_ARG, with any input and any out
+  for (k in 0u64 until BAD_FLAGS.len) {
+    val row = cat(b"prep/flag-", b64(pat(1u64, 1u64, k)))
+    prepRow(t, o, cat(row, b"-ok"), b"pencil", BAD_FLAGS[k], 6u64, E_ARG)
+    prepRow(t, o, cat(row, b"-short"), b"pencil", BAD_FLAGS[k], 5u64, E_ARG)
+    prepRow(t, o, cat(row, b"-ctl-short"), b"pen\x01cil", BAD_FLAGS[k], 2u64, E_ARG)
+    prepRow(t, o, cat(row, b"-hi"), b"pen\xffcil", BAD_FLAGS[k], 100u64, E_ARG)
+    prepRow(t, o, cat(row, b"-empty"), b"", BAD_FLAGS[k], 0u64, E_ARG)
+  }
+  // sizes
+  prepRow(t, o, b"prep/empty-out0", b"", 0u64, 0u64, 0u64)
+  prepRow(t, o, b"prep/empty-out0-query", b"", 1u64, 0u64, 0u64)
+  prepRow(t, o, b"prep/empty-out10", b"", 0u64, 10u64, 0u64)
+  prepRow(t, o, b"prep/pencil-5", b"pencil", 0u64, 5u64, E_SPACE)
+  prepRow(t, o, b"prep/pencil-0", b"pencil", 1u64, 0u64, E_SPACE)
+  prepRow(t, o, b"prep/pencil-6", b"pencil", 0u64, 6u64, 6u64)
+  prepRow(t, o, b"prep/pencil-7", b"pencil", 1u64, 7u64, 6u64)
+  prepRow(t, o, b"prep/pencil-4000", b"pencil", 0u64, 4000u64, 6u64)
+  prepRow(t, o, b"prep/space-tilde", b" ~ ~", 0u64, 4u64, 4u64)
+  val big = pat(4096u64, 1u64, 0u64)
+  var bigAscii = Bytes()
+  for (i in 0u64 until 4096u64) { bigAscii.push((32u64 + i % 95u64).truncU8()) }
+  prepRow(t, o, b"prep/4096-exact", bigAscii, 0u64, 4096u64, 4096u64)
+  prepRow(t, o, b"prep/4096-short", bigAscii, 0u64, 4095u64, E_SPACE)
+  prepRow(t, o, b"prep/4096-zero", bigAscii, 1u64, 0u64, E_SPACE)
+  prepRow(t, o, b"prep/4096-bytes", big, 0u64, 4096u64, E_PREP_PROHIBITED)
+  // the verdict at every position of a long string, then the order verdict, space
+  for (i in 0u64 until 64u64) {
+    val row = cat(b"prep/pos-", b64(pat(1u64, 1u64, i)))
+    var ctl = rep(97u8, 64u64)
+    ctl[i] = 1u8
+    var hi = rep(97u8, 64u64)
+    hi[i] = 200u8
+    var hc = rep(97u8, 64u64)
+    hc[i] = 200u8
+    hc[63u64] = 127u8
+    var ch = rep(97u8, 64u64)
+    ch[i] = 31u8
+    ch[0u64] = 128u8
+    prepRow(t, o, cat(row, b"-ctl"), ctl, 0u64, 64u64, E_PREP_PROHIBITED)
+    prepRow(t, o, cat(row, b"-ctl-short"), ctl, 1u64, 3u64, E_PREP_PROHIBITED)
+    prepRow(t, o, cat(row, b"-hi"), hi, 0u64, 64u64, E_PREP_NON_ASCII)
+    prepRow(t, o, cat(row, b"-hi-short"), hi, 1u64, 63u64, E_PREP_NON_ASCII)
+    prepRow(t, o, cat(row, b"-hi-then-ctl"), hc, 0u64, 64u64, E_PREP_PROHIBITED)
+    prepRow(t, o, cat(row, b"-hi-then-ctl-short"), hc, 0u64, 0u64, E_PREP_PROHIBITED)
+    if (i != 0u64) { prepRow(
+      t,
+      o,
+      cat(row, b"-first-hi-then-ctl"),
+      ch,
+      0u64,
+      64u64,
+      E_PREP_PROHIBITED
+    ) }
+    prepRow(t, o, cat(row, b"-ok"), rep(97u8, i), 0u64, i, i)
+  }
+  prepRow(
+    t,
+    o,
+    b"prep/long-late-ctl",
+    cat(rep(97u8, 4000u64), x"01"),
+    0u64,
+    0u64,
+    E_PREP_PROHIBITED
+  )
+  prepRow(t, o, b"prep/long-late-hi", cat(rep(97u8, 4000u64), x"80"), 1u64, 17u64, E_PREP_NON_ASCII)
+}
+
+// ---- nonce-mutations ------------------------------------------------------------------------
+
+// The next printable character after c: 0x21-0x7E without ",", cyclic.
+fun nextP(c: U8): U8 {
+  val d = if (c >= 126u8) { 33u8 } else { c + 1u8 }
+  if (d == 44u8) { 45u8 } else { d }
+}
+
+fun replaceAt(s: &Bytes, i: U64, b: U8): Bytes {
+  var r = subBytes(s, 0u64, s.len)
+  r[i] = b
+  r
+}
+
+fun removeAt(s: &Bytes, i: U64): Bytes {
+  var r = subBytes(s, 0u64, i)
+  r.append(subBytes(s, i + 1u64, s.len - i - 1u64))
+  r
+}
+
+fun insertAt(s: &Bytes, i: U64, b: U8): Bytes {
+  var r = subBytes(s, 0u64, i)
+  r.push(b)
+  r.append(subBytes(s, i, s.len - i))
+  r
+}
+
+const BAD_NONCE_BYTES: Array<U8, 5> = [0u8, 32u8, 127u8, 128u8, 255u8]
+
+// Whether one case holds, on a fresh exchange: base 0 is RFC 7677's (client nonce
+// rOprNGfwEbeRWgbNEkqO), base 1 the one at the edges (88 characters from the entropy 0x00..0x3F).
+// The server-first is the base's with r= the combined nonce s. accept: a length of client-final;
+// else E_NONCE with out unchanged and verified false.
+fun nmHolds(base: U64, s: &Bytes, accept: Bool): Bool {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  if (base == 0u64) {
+    if (rfcStart(st, pb, ks, 0u64, 0u64, 0u64) != 32u64) { return false }
+  } else {
+    if (sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) != 0u64) { return false }
+    var sob = Bytes.zeros(OUTBIG)
+    val n0 = sasl_scram_start(st, pb, ks, sob, pat(64u64, 1u64, 0u64), b"user", b"pencil",
+      SCRAM_GS2_N, b"", b"")
+    if (n0 != 100u64) { return false }
+  }
+  var ob = canary(OUTBUF)
+  val msg = sfOf(s, rfcSalt(), b"4096", b"")
+  val n = sasl_scram_server_first(st, pb, ks, ob.sub(0u64, OUTBIG), msg)
+  if (accept) { return n == 2u64 + 4u64 + 3u64 + s.len + 3u64 + 44u64 && !sasl_scram_verified(st) }
+  n == E_NONCE && allOf(ob, 0xA5u8) && !sasl_scram_verified(st) && sasl_scram_error(st) == E_NONCE
+}
+
+fun nmCase(t: &mut Tally, o: &mut Out, label: &Bytes, base: U64, s: &Bytes, accept: Bool) {
+  t.check(o, cat(b"nonce-mutations ", label), nmHolds(base, s, accept))
+}
+
+// The cases of one base: c the client nonce, s the combined nonce.
+fun nmBase(t: &mut Tally, o: &mut Out, base: U64, c: &Bytes, s: &Bytes) {
+  val lc = c.len
+  val ls = s.len
+  val b = b64(pat(1u64, 1u64, base))
+  // accepted: the nonce itself, every printable change after the client nonce, the extension
+  // to 1024
+  nmCase(t, o, cat(b, b" itself"), base, s, true)
+  for (i in lc until ls) {
+    nmCase(
+      t,
+      o,
+      cat3(b, b" change-after ", b64(pat(1u64, 1u64, i))),
+      base,
+      replaceAt(s, i, nextP(s[i])),
+      true
+    )
+  }
+  nmCase(t, o, cat(b, b" extended-1024"), base, cat(s, tail(1024u64 - ls)), true)
+  // refused: every position of the client nonce changed, removed, preceded by an inserted character
+  for (i in 0u64 until lc) {
+    val ib = b64(pat(1u64, 1u64, i))
+    nmCase(t, o, cat3(b, b" change ", ib), base, replaceAt(s, i, nextP(s[i])), false)
+    nmCase(t, o, cat3(b, b" remove ", ib), base, removeAt(s, i), false)
+    nmCase(t, o, cat3(b, b" insert ", ib), base, insertAt(s, i, nextP(s[i])), false)
+  }
+  // every byte that is not printable, at every position and at the end
+  for (i in 0u64 until ls) {
+    for (k in 0u64 until BAD_NONCE_BYTES.len) {
+      val label = cat3(b, b" byte-at ", cat(b64(pat(1u64, 1u64, i)), b64(pat(1u64, 1u64, k))))
+      nmCase(t, o, label, base, replaceAt(s, i, BAD_NONCE_BYTES[k]), false)
+    }
+  }
+  for (k in 0u64 until BAD_NONCE_BYTES.len) {
+    val label = cat3(b, b" byte-appended ", b64(pat(1u64, 1u64, k)))
+    var ext = subBytes(s, 0u64, ls)
+    ext.push(BAD_NONCE_BYTES[k])
+    nmCase(t, o, label, base, ext, false)
+  }
+  // every cut to the client nonce's length or shorter
+  for (n in 0u64 until lc + 1u64) {
+    nmCase(t, o, cat3(b, b" cut ", b64(pat(1u64, 1u64, n))), base, subBytes(s, 0u64, n), false)
+  }
+  nmCase(t, o, cat(b, b" extended-1025"), base, cat(s, tail(1025u64 - ls)), false)
+}
+
+fun testNonceMutations(t: &mut Tally, o: &mut Out) {
+  val c1 = rfcNonce()
+  nmBase(t, o, 0u64, c1, rfcServerNonce())
+  val c2 = b64(pat(64u64, 1u64, 0u64))
+  nmBase(t, o, 1u64, c2, cat(c2, b"x"))
+}
+
+// ---- scramStartNonce: the client nonce given as text (1 to 88 printable characters) ---------
+
+// scramStartNonce with every other argument good. want: E_ARG or the length of client-first.
+fun nonceArgRow(t: &mut Tally, o: &mut Out, row: &Bytes, nonce: &Bytes, want: U64) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  t.check(o, cat(row, b"/init"), sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+  if (want >= SASL_ERR) { scribble(pb) }
+  val st0 = st
+  val pb0 = pb
+  var ob = canary(OUTBUF)
+  val n = scramStartNonce(st, pb, ks, ob.sub(0u64, OUTBIG), nonce, b"user", b"pencil",
+    SCRAM_GS2_N, b"", b"")
+  t.check(o, cat(row, b"/result"), n == want)
+  if (want < SASL_ERR) {
+    if (n == want) {
+      t.check(o, cat(row, b"/out"), same(ob.sub(0u64, n), cat(b"n,,n=user,r=", nonce)))
+    }
+    t.check(o, cat(row, b"/error"), sasl_scram_error(st) == 0u64)
+  } else {
+    t.check(o, cat(row, b"/out-untouched"), allOf(ob, 0xA5u8))
+    endedRow(t, o, row, st, pb, ks, st0, pb0, want)
+  }
+}
+
+fun testNonceArg(t: &mut Tally, o: &mut Out) {
+  nonceArgRow(t, o, b"nonce-arg/empty", b"", E_ARG)
+  nonceArgRow(t, o, b"nonce-arg/1", b"a", 13u64)
+  nonceArgRow(t, o, b"nonce-arg/88", tail(88u64), 100u64)
+  nonceArgRow(t, o, b"nonce-arg/87", tail(87u64), 99u64)
+  nonceArgRow(t, o, b"nonce-arg/89", tail(89u64), E_ARG)
+  nonceArgRow(t, o, b"nonce-arg/1000", tail(1000u64), E_ARG)
+  nonceArgRow(t, o, b"nonce-arg/comma", b"ab,cd", E_ARG)
+  nonceArgRow(t, o, b"nonce-arg/comma-only", b",", E_ARG)
+  for (c in 0u64 until 256u64) {
+    val b = pat(1u64, 1u64, c)
+    val nonce = cat3(b"a", b, b"z")
+    val row = cat(b"nonce-arg/byte-", b64(b))
+    val ok = c >= 33u64 && c <= 126u64 && c != 44u64
+    nonceArgRow(t, o, row, nonce, if (ok) { 15u64 } else { E_ARG })
+    nonceArgRow(t, o, cat(row, b"-alone"), b, if (ok) { 13u64 } else { E_ARG })
+  }
+}
+
+// ---- the same memory for another exchange ---------------------------------------------------
+
+// RFC 7677's whole exchange on st, pb, ks as they are: init, every message the RFC's, success.
+fun fullRfc(t: &mut Tally, o: &mut Out, row: &Bytes, st: &mut Array<U64, 32>,
+  pb: &mut Array<U8, 4224>, ks: &mut Array<Secret<U8>, 128>) {
+  var ev = newEv()
+  t.check(o, cat(row, b"/init"), sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+  var ob = canary(OUTBUF)
+  val cf1 = rfcClientFirst()
+  val n1 = scramStartNonce(st, pb, ks, ob.sub(0u64, OUTBIG), rfcNonce(), b"user", b"pencil",
+    SCRAM_GS2_N, b"", b"")
+  t.check(o, cat(row, b"/client-first"), n1 == cf1.len && same(ob.sub(0u64, cf1.len), cf1))
+  var ob2 = canary(OUTBUF)
+  val cf2 = rfcClientFinal()
+  val n2 = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, OUTBIG), rfcServerFirst())
+  t.check(o, cat(row, b"/client-final"), n2 == cf2.len && same(ob2.sub(0u64, cf2.len), cf2))
+  t.check(
+    o,
+    cat(row, b"/server-final"),
+    sasl_scram_server_final(st, pb, ks, rfcServerFinal(), ev) == 0u64
+  )
+  t.check(o, cat(row, b"/verified"), sasl_scram_verified(st) && sasl_scram_error(st) == 0u64)
+}
+
+fun testReuse(t: &mut Tally, o: &mut Out) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  fullRfc(t, o, b"reuse/fresh", st, pb, ks)
+  fullRfc(t, o, b"reuse/after-success", st, pb, ks)
+  // a long exchange left half way (client-final written), then RFC's on the same memory
+  val nm = b"tls-server-end-point-padded-0000"
+  val e64 = pat(64u64, 1u64, 0u64)
+  t.check(o, b"reuse/long-init", sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+  var ob = canary(OUTBUF)
+  val n1 = sasl_scram_start(st, pb, ks, ob.sub(0u64, 894u64), e64, commas(255u64), b"pencil",
+    SCRAM_GS2_P, nm, pat(64u64, 1u64, 192u64))
+  t.check(o, b"reuse/long-start", n1 == 894u64)
+  val comb = cat(b64(e64), tail(936u64))
+  val msg = cat3(b"r=", comb, cat3(b",s=", saltOf(759u64), b",i=4096"))
+  val n2 = sasl_scram_server_first(st, pb, ks, ob.sub(0u64, 1212u64), msg)
+  t.check(o, b"reuse/long-server-first", n2 == 1212u64)
+  fullRfc(t, o, b"reuse/after-long", st, pb, ks)
+  // after an exchange ended by an error, and over one that is waiting for server-final
+  t.check(o, b"reuse/failed-setup", mk(st, pb, ks, 5u64))
+  fullRfc(t, o, b"reuse/after-failed", st, pb, ks)
+  t.check(o, b"reuse/final-setup", mk(st, pb, ks, 3u64))
+  fullRfc(t, o, b"reuse/over-waiting", st, pb, ks)
+  // junk in pb and ks that init must not trust
+  for (i in 0u64 until 4224u64) { pb[i] = 0xFFu8 }
+  for (i in 0u64 until 128u64) { ks[i] = 0xFFu8 }
+  for (i in 0u64 until 32u64) { st[i] = NONE }
+  fullRfc(t, o, b"reuse/after-ff", st, pb, ks)
+}
+
+// ---- a state with the magic and a phase that is none ----------------------------------------
+
+fun testBadPhase(t: &mut Tally, o: &mut Out) {
+  var words = [0u64, 6u64, 7u64, 100u64, 0xFFFF_FFFFu64, NONE]
+  for (k in 0u64 until words.len) {
+    val row = cat(b"badphase/", b64(pat(1u64, 1u64, k)))
+    var st = newSt()
+    var pb = newPb()
+    var ks = newKs()
+    t.check(o, cat(row, b"/setup"), sasl_scram_init(st, pb, ks, 0u64, 0u64, 0u64) == 0u64)
+    st[1u64] = words[k]
+    val st0 = st
+    val pb0 = pb
+    var ob = canary(OUTBUF)
+    var ev = newEv()
+    val r1 = sasl_scram_start(st, pb, ks, ob.sub(0u64, OUTBIG), pat(18u64, 1u64, 0u64), b"user",
+      b"pencil", SCRAM_GS2_N, b"", b"")
+    t.check(o, cat(row, b"/start"), r1 == E_STATE)
+    t.check(
+      o,
+      cat(row, b"/server-first"),
+      sasl_scram_server_first(st, pb, ks, ob.sub(0u64, OUTBIG), rfcServerFirst()) == E_STATE
+    )
+    t.check(
+      o,
+      cat(row, b"/server-final"),
+      sasl_scram_server_final(st, pb, ks, rfcServerFinal(), ev) == E_STATE
+    )
+    t.check(o, cat(row, b"/out"), allOf(ob, 0xA5u8) && evIntact(ev))
+    t.check(o, cat(row, b"/verified"), !sasl_scram_verified(st))
+    t.check(o, cat(row, b"/pb"), same(pb, pb0))
+    t.check(o, cat(row, b"/ks"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+    t.check(o, cat(row, b"/st"), stSameBut(st, st0, 1u64, 2u64))
+  }
+}
+
+// ---- the SASLprep verdict over long secret strings: a bad byte at any edge of any chunk -----
+
+const EDGES: Array<U64, 18> =
+  [0u64, 1u64, 7u64, 8u64, 15u64, 16u64, 31u64, 32u64, 63u64, 64u64, 65u64,
+    127u64, 128u64, 255u64, 256u64, 1023u64, 1024u64, 4095u64]
+
+fun testPrepEdges(t: &mut Tally, o: &mut Out) {
+  for (k in 0u64 until EDGES.len) {
+    val at = EDGES[k]
+    val row = cat(b"prep/edge-", b64(pat(2u64, 1u64, at)))
+    var ctl = rep(97u8, 4096u64)
+    ctl[at] = 0u8
+    var del = rep(97u8, 4096u64)
+    del[at] = 127u8
+    var hi = rep(97u8, 4096u64)
+    hi[at] = 255u8
+    var hc = rep(97u8, 4096u64)
+    hc[at] = 128u8
+    hc[4095u64 - at] = 31u8
+    prepRow(t, o, cat(row, b"-ctl"), ctl, 0u64, 4096u64, E_PREP_PROHIBITED)
+    prepRow(t, o, cat(row, b"-del"), del, 1u64, 4096u64, E_PREP_PROHIBITED)
+    prepRow(t, o, cat(row, b"-hi"), hi, 0u64, 4096u64, E_PREP_NON_ASCII)
+    prepRow(t, o, cat(row, b"-hi-and-ctl"), hc, 0u64, 4096u64, E_PREP_PROHIBITED)
+    prepRow(t, o, cat(row, b"-ok-prefix"), rep(97u8, at), 0u64, at, at)
+    // the same string as a password at start
+    val p = cat3(rep(112u8, at), b"\x01", rep(112u8, 100u64))
+    startUP(t, o, cat(row, b"-password-ctl"), b"user", p, 0u64, E_PREP_PROHIBITED)
+    val q = cat3(rep(112u8, at), b"\xe9", rep(112u8, 100u64))
+    startUP(t, o, cat(row, b"-password-hi"), b"user", q, 0u64, E_PREP_NON_ASCII)
+    startUP(t, o, cat(row, b"-password-raw"), b"user", p, SCRAM_RAW_PASSWORD, 36u64)
+    val u = cat3(rep(117u8, at % 200u64), b"\x80", rep(117u8, 20u64))
+    startUP(t, o, cat(row, b"-user-hi"), u, b"pencil", 0u64, E_PREP_NON_ASCII)
+  }
+}
+
+fun main(io: Io): U8 {
+  val (out, _, _, _, _, _, _, _) = io
+  var t = Tally(0u64, 0u64)
+  testInit(t, out)
+  testStartEntropy(t, out)
+  testStartUser(t, out)
+  testStartPassword(t, out)
+  testStartGs2(t, out)
+  testStartOrder(t, out)
+  testStartSpace(t, out)
+  testNonceArg(t, out)
+  testReuse(t, out)
+  testBadPhase(t, out)
+  testPrepEdges(t, out)
+  testLongPasswords(t, out)
+  testServerFirst(t, out)
+  testNonce(t, out)
+  testSalt(t, out)
+  testIterations(t, out)
+  testServerFinal(t, out)
+  testClientFinal(t, out)
+  testSpaceRetry(t, out)
+  testPhases(t, out)
+  testNoMagic(t, out)
+  testWipe(t, out)
+  testMaxima(t, out)
+  testSaslprep(t, out)
+  testNonceMutations(t, out)
+  out.println("${t.pass + t.fail} checks, ${t.fail} failed")
+  if (t.fail > 0u64) { 1u8 } else { 0u8 }
+}

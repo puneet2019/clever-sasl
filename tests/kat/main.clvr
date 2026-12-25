@@ -1,0 +1,1200 @@
+package kat
+
+// Known-answer tests of clever-sasl: every record of the .tv files named on the command line,
+// through the exports (the C ABI's functions) and scramStartNonce (docs/DESIGN.md, "Tests").
+//
+// The expected values are the files' own: RFC 7677 §3, values computed by Python, OpenSSL and
+// a reference that agree (tests/vectors/README.md), values computed by Python and OpenSSL
+// that agree (tests/kat/extra.tv), expectations written by hand from the RFC text
+// (scram_negative.tv, extra.tv), or the OpenSSL command line of tests/run.sh step 4. None
+// comes from the library under test.
+//
+//   kat tests/vectors/scram_exchanges.tv tests/vectors/scram_negative.tv \
+//       tests/vectors/saslprep.tv tests/kat/extra.tv
+//
+// Run it from the package root: a native program opens paths below its working directory.
+// It prints `records N` (the records it read, which tests/run.sh compares with the number of
+// `name = ` lines), one line `FAIL <file> <name> <check>` per failed check (the first bytes of
+// both sides follow a failed byte-string check), one line `skip <file> <name> <reason>` per
+// record no client can run (two), and a last line `N records, P passed, F failed`. It exits 1
+// if any check fails, 2 if it is given no file.
+//
+// A record's kind follows from its fields: `step` is a negative case, `input_cp` SASLprep,
+// `client_first` an exchange. Every output is filled with 0xA5 before the call, and checked
+// unchanged after a refusal; ev too, but after E_SERVER and E_DOWNGRADE, where it must be the
+// e= value's span. After every refusal and every call out of order, sasl_scram_verified is
+// false. Every exchange ends with sasl_scram_wipe, and st, pb and ks read back as zeros.
+//   exchange   sasl_scram_init(0, 0, flags) (flags SCRAM_RAW_PASSWORD when the record has
+//              `flags = raw`, else 0); sasl_scram_start with `entropy` when the record has it
+//              (extra.tv, step 4) or the client nonce's decoding when that is the base64 of
+//              18 to 64 bytes (x01, x06), else scramStartNonce. client_first, client_final
+//              equal the record's; server_final gives 0; sasl_scram_verified is true; one more
+//              call gives E_STATE and verified false. A record with `strict_error` is run a
+//              second time with flags 0: start gives that code and writes nothing. Every
+//              raw record's password holds a byte outside 0x20-0x7E (tests/run.sh makes
+//              sure), so `strict_error` is never empty: an empty one is a malformed record,
+//              reported as FAIL. A password that is not printable ASCII without `flags` (x07
+//              to x10): start gives E_PREP_NON_ASCII and writes nothing; with
+//              SCRAM_RAW_PASSWORD the exchange runs and server_final gives E_SIGNATURE with
+//              verified false (the raw bytes are not SASLprep's). x13 (an authzid) is
+//              server-side, not reproducible by a client, which never sends one: counted and
+//              skipped.
+//   negative   start with scramStartNonce, user "user", password "pencil", the record's
+//              gs2_header and cbind_data ("n,," and none if absent), the floor and cap of the
+//              record (1 and 2147483647 if absent); the reason maps to a code: empty-message,
+//              bad-syntax, attribute-order, missing-attribute, signature-base64,
+//              signature-length: E_MALFORMED; mandatory-extension: E_EXTENSION; nonce-*:
+//              E_NONCE; salt-*: E_SALT; iteration-syntax: E_ITERATIONS; iteration-overflow,
+//              -below-floor, -above-cap: E_ITER_RANGE; server-error: E_SERVER and downgrade:
+//              E_DOWNGRADE, each with ev the e= value's span; signature-mismatch: E_SIGNATURE;
+//              `ok`: a length (server-first) or 0 (server-final). A server-first `ok` record
+//              is completed: client-final is written and server-final is not sent.
+//   saslprep   sasl_saslprep with flags 0 and SASLPREP_QUERY, out of
+//              sasl_saslprep_out_max(the input's length) bytes: a control byte anywhere gives
+//              E_PREP_PROHIBITED, else a byte >= 0x80 E_PREP_NON_ASCII, else the input back;
+//              an accepted input's `stored` and `query` are `ok:` the same bytes, a prohibited
+//              one's `stored` is `refuse:`. Then once with out one byte short, which the
+//              order (flag, verdict, space) decides: E_SPACE for an accepted input, the same
+//              refusal code for a refused one; out unchanged either way. For the empty input
+//              (sasl_saslprep_out_max(0) = 0) no out is shorter: the check is an out of 0
+//              bytes, which gives 0.
+
+import sasl.*
+
+const NONE: U64 = 0xFFFF_FFFF_FFFF_FFFFu64
+const A5W: U64 = 0xA5A5_A5A5_A5A5_A5A5u64
+const OUTBIG: U64 = 1212u64
+const OUTBUF: U64 = 1300u64
+const KIND_NONE: U64 = 0u64
+const KIND_EXCHANGE: U64 = 1u64
+const KIND_NEGATIVE: U64 = 2u64
+const KIND_SASLPREP: U64 = 3u64
+
+data Tally(val pass: U64, val fail: U64, val used: U64, val skipped: U64)
+
+// One check: counts it, and prints `FAIL <file> <name> <check>` if it did not hold.
+fun Tally.check(&mut this, out: &mut Out, file: &Bytes, name: &Bytes, check: &Bytes, cond: Bool) {
+  if (cond) {
+    this = this.copy(pass = this.pass + 1u64)
+  } else {
+    this = this.copy(fail = this.fail + 1u64)
+    out.write(b"FAIL ")
+    out.write(file)
+    out.write(b" ")
+    out.write(name)
+    out.write(b" ")
+    out.println(check)
+  }
+}
+
+fun hexHead(b: &Bytes): Buf<U8> {
+  var o = Buf<U8>()
+  val n = if (b.len < 64u64) { b.len } else { 64u64 }
+  strFmtHex(o, b.sub(0u64, n))
+  if (n < b.len) { o.append(b"...") }
+  o
+}
+
+// A byte-string check: on failure the first bytes of both sides follow the FAIL line.
+fun Tally.eq(&mut this, out: &mut Out, file: &Bytes, name: &Bytes, check: &Bytes, got: &Bytes,
+  want: &Bytes) {
+  this.check(out, file, name, check, got == want)
+  if (got != want) {
+    out.write(b"  want ")
+    out.println(hexHead(want))
+    out.write(b"  got  ")
+    out.println(hexHead(got))
+  }
+}
+
+fun Tally.used(&mut this) { this = this.copy(used = this.used + 1u64) }
+
+fun Tally.skip(&mut this, out: &mut Out, file: &Bytes, name: &Bytes, why: &Bytes) {
+  this = this.copy(skipped = this.skipped + 1u64)
+  out.write(b"skip ")
+  out.write(file)
+  out.write(b" ")
+  out.write(name)
+  out.write(b" ")
+  out.println(why)
+}
+
+fun cat(a: &Bytes, b: &Bytes): Bytes {
+  var o = Bytes()
+  o.append(a)
+  o.append(b)
+  o
+}
+
+fun cat3(a: &Bytes, b: &Bytes, c: &Bytes): Bytes {
+  var o = Bytes()
+  o.append(a)
+  o.append(b)
+  o.append(c)
+  o
+}
+
+fun same(a: &Bytes, b: &Bytes): Bool = a == b
+
+fun startsWith(a: &Bytes, p: &Bytes): Bool {
+  if (a.len < p.len) { return false }
+  for (i in 0u64 until p.len) { if (a[i] != p[i]) { return false } }
+  true
+}
+
+fun subBytes(b: &Bytes, at: U64, n: U64): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until n) { o.push(b[at + i]) }
+  o
+}
+
+fun allOf(b: &Bytes, v: U8): Bool {
+  for (i in 0u64 until b.len) { if (b[i] != v) { return false } }
+  true
+}
+
+// ---- hex, decimal, base64 (the harness's own; selfChecks checks them) -----------------------
+
+fun nibble(c: U8): U8 {
+  if (c >= 48u8 && c <= 57u8) { return c - 48u8 }
+  if (c >= 97u8 && c <= 102u8) { return c - 87u8 }
+  if (c >= 65u8 && c <= 70u8) { return c - 55u8 }
+  255u8
+}
+
+fun hexValid(s: &Bytes): Bool {
+  if (s.len % 2u64 != 0u64) { return false }
+  for (i in 0u64 until s.len) { if (nibble(s[i]) == 255u8) { return false } }
+  true
+}
+
+fun hexDecode(s: &Bytes): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until s.len / 2u64) {
+    o.push((nibble(s[2u64 * i]) *% 16u8) | nibble(s[2u64 * i + 1u64]))
+  }
+  o
+}
+
+fun hexDigit(v: U8): U8 = if (v < 10u8) { 48u8 + v } else { 87u8 + v }
+
+fun hexEncode(b: &Bytes): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until b.len) {
+    o.push(hexDigit(b[i] >> 4u8))
+    o.push(hexDigit(b[i] & 15u8))
+  }
+  o
+}
+
+fun decValid(s: &Bytes, max: U64): Bool {
+  if (s.len == 0u64) { return false }
+  var v = 0u64
+  for (i in 0u64 until s.len) {
+    if (s[i] < 48u8 || s[i] > 57u8) { return false }
+    val d = (s[i] - 48u8).toU64()
+    if (v > (max - d) / 10u64) { return false }
+    v = v * 10u64 + d
+  }
+  true
+}
+
+fun decParse(s: &Bytes): U64 {
+  var v = 0u64
+  for (i in 0u64 until s.len) { v = v * 10u64 + (s[i] - 48u8).toU64() }
+  v
+}
+
+fun b64Char(v: U8): U8 {
+  if (v < 26u8) { return 65u8 + v }
+  if (v < 52u8) { return 71u8 + v }
+  if (v < 62u8) { return v - 4u8 }
+  if (v == 62u8) { 43u8 } else { 47u8 }
+}
+
+fun b64Val(c: U8): U8 {
+  if (c >= 65u8 && c <= 90u8) { return c - 65u8 }
+  if (c >= 97u8 && c <= 122u8) { return c - 71u8 }
+  if (c >= 48u8 && c <= 57u8) { return c + 4u8 }
+  if (c == 43u8) { return 62u8 }
+  if (c == 47u8) { return 63u8 }
+  255u8
+}
+
+// Base64 with padding (RFC 4648 §4).
+fun b64(b: &Bytes): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until b.len / 3u64) {
+    val at = 3u64 * i
+    val n = (b[at].toU32() << 16) | (b[at + 1u64].toU32() << 8) | b[at + 2u64].toU32()
+    o.push(b64Char(((n >> 18) & 63u32).truncU8()))
+    o.push(b64Char(((n >> 12) & 63u32).truncU8()))
+    o.push(b64Char(((n >> 6) & 63u32).truncU8()))
+    o.push(b64Char((n & 63u32).truncU8()))
+  }
+  val at = 3u64 * (b.len / 3u64)
+  if (b.len - at == 1u64) {
+    val n = b[at].toU32() << 16
+    o.push(b64Char(((n >> 18) & 63u32).truncU8()))
+    o.push(b64Char(((n >> 12) & 63u32).truncU8()))
+    o.append(b"==")
+  } else if (b.len - at == 2u64) {
+    val n = (b[at].toU32() << 16) | (b[at + 1u64].toU32() << 8)
+    o.push(b64Char(((n >> 18) & 63u32).truncU8()))
+    o.push(b64Char(((n >> 12) & 63u32).truncU8()))
+    o.push(b64Char(((n >> 6) & 63u32).truncU8()))
+    o.append(b"=")
+  }
+  o
+}
+
+// The bytes of a base64 text whose characters are all in the alphabet and whose padding
+// (if any) is at the end; b64Canon says whether it is also canonical.
+fun b64Dec(s: &Bytes): Bytes {
+  var o = Bytes()
+  var pad = 0u64
+  if (s.len >= 1u64 && s[s.len - 1u64] == 61u8) { pad = 1u64 }
+  if (s.len >= 2u64 && s[s.len - 2u64] == 61u8) { pad = 2u64 }
+  for (g in 0u64 until s.len / 4u64) {
+    var x = 0u32
+    for (j in 0u64 until 4u64) {
+      val c = s[4u64 * g + j]
+      val v = if (c == 61u8) { 0u32 } else { b64Val(c).toU32() }
+      x = (x << 6) | v
+    }
+    o.push(((x >> 16) & 255u32).truncU8())
+    o.push(((x >> 8) & 255u32).truncU8())
+    o.push((x & 255u32).truncU8())
+  }
+  o.truncate(o.len - pad)
+  o
+}
+
+// Whether s is the canonical base64 of some bytes: every character in the alphabet or a
+// final "=" or "==", and the encoding of the decoding is s.
+fun b64Canon(s: &Bytes): Bool {
+  if (s.len % 4u64 != 0u64) { return false }
+  for (i in 0u64 until s.len) {
+    val c = s[i]
+    val isPad = c == 61u8 && i + 2u64 >= s.len
+    if (!isPad && b64Val(c) == 255u8) { return false }
+  }
+  val d = b64Dec(s)
+  same(b64(d), s)
+}
+
+// ---- the .tv files --------------------------------------------------------------------------
+
+data Tv(val keys: Buf<Bytes>, val vals: Buf<Bytes>, val starts: Buf<U64>, val bad: U64)
+
+fun isSpace(c: U8): Bool = c == 32u8 || c == 9u8 || c == 13u8
+
+fun trimmed(line: &Bytes): Bytes {
+  var a = 0u64
+  var b = line.len
+  for (i in 0u64 until line.len) { if (a == i && isSpace(line[i])) { a = i + 1u64 } }
+  for (j in 0u64 until line.len) {
+    val i = line.len - 1u64 - j
+    if (b == i + 1u64 && i >= a && isSpace(line[i])) { b = i }
+  }
+  line.sub(a, b - a).toBuf()
+}
+
+// tests/vectors/README.md, "Record format": `#` comment lines; records separated by blank
+// lines; each line `key = value`, split at the first `=`, spaces stripped; `key =` is empty.
+fun parse(text: &Bytes): Tv {
+  var keys = Buf<Bytes>()
+  var vals = Buf<Bytes>()
+  var starts = Buf<U64>()
+  var bad = 0u64
+  var open = false
+  var from = 0u64
+  for (i in 0u64 until text.len + 1u64) {
+    if (i == text.len || text[i] == 10u8) {
+      val line = trimmed(text.sub(from, i - from))
+      from = i + 1u64
+      if (line.len == 0u64) {
+        open = false
+      } else if (line[0u64] != 35u8) {
+        var eq = NONE
+        for (j in 0u64 until line.len) { if (eq == NONE && line[j] == 61u8) { eq = j } }
+        if (eq == NONE || eq == 0u64) {
+          bad = bad + 1u64
+        } else {
+          if (!open) { starts.push(keys.len); open = true }
+          keys.push(trimmed(line.sub(0u64, eq)))
+          vals.push(trimmed(line.sub(eq + 1u64, line.len - eq - 1u64)))
+        }
+      }
+    }
+  }
+  starts.push(keys.len)
+  Tv(keys, vals, starts, bad)
+}
+
+fun Tv.count(&this): U64 = this.starts.len - 1u64
+
+fun Tv.find(&this, r: U64, key: &Bytes): U64 {
+  var at = NONE
+  for (i in this.starts[r] until this.starts[r + 1u64]) {
+    if (at == NONE && this.keys[i] == key) { at = i }
+  }
+  at
+}
+
+fun Tv.has(&this, r: U64, key: &Bytes): Bool = this.find(r, key) != NONE
+
+fun Tv.text(&this, r: U64, key: &Bytes): Bytes {
+  val i = this.find(r, key)
+  if (i == NONE) { Bytes() } else { this.vals[i].share() }
+}
+
+fun Tv.hexOk(&this, r: U64, key: &Bytes): Bool {
+  val i = this.find(r, key)
+  i != NONE && hexValid(this.vals[i])
+}
+
+fun Tv.hex(&this, r: U64, key: &Bytes): Bytes = hexDecode(this.text(r, key))
+
+fun Tv.name(&this, r: U64): Bytes =
+  if (this.has(r, b"name")) { this.text(r, b"name") } else { b"-" }
+
+fun Tv.kind(&this, r: U64): U64 {
+  if (this.has(r, b"step")) { return KIND_NEGATIVE }
+  if (this.has(r, b"input_cp")) { return KIND_SASLPREP }
+  if (this.has(r, b"client_first")) { return KIND_EXCHANGE }
+  KIND_NONE
+}
+
+// The message of a record: the text field, or the hex field when the text field is absent.
+fun Tv.msg(&this, r: U64, key: &Bytes): Bytes {
+  if (this.has(r, key)) { return this.text(r, key) }
+  this.hex(r, cat(key, b"_hex"))
+}
+
+fun readFile(fs: &mut Fs, path: &Bytes, text: &mut Buf<U8>): Bool {
+  val h = fs.open(path, 0u64)
+  if (h == 0u64) { return false }
+  var chunk = Bytes.zeros(65536u64)
+  for (i in 0u64 until 256u64) {
+    val n = fs.read(h, chunk)
+    if (n == 0u64 || n > chunk.len) { break }
+    text.append(chunk.sub(0u64, n))
+  }
+  fs.close(h)
+  true
+}
+
+// ---- buffers the library writes -------------------------------------------------------------
+
+fun canary(n: U64): Bytes {
+  var b = Bytes.zeros(n)
+  b.fill(0xA5u8)
+  b
+}
+
+fun newSt(): Array<U64, 32> = [A5W; 32]
+
+fun newPb(): Array<U8, 4224> = [0xA5u8; 4224]
+
+fun newKs(): Array<Secret<U8>, 128> = [0xA5; 128]
+
+fun newEv(): Array<U64, 2> = [A5W; 2]
+
+// How many bytes of ks[from, to) are not zero.
+fun ksNonzero(ks: &Array<Secret<U8>, 128>, from: U64, to: U64): U64 {
+  var n = 0u64
+  for (i in from until to) { if (declassify(ks[i]) != 0u8) { n = n + 1u64 } }
+  n
+}
+
+fun ksBytes(ks: &Array<Secret<U8>, 128>): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until 128u64) { o.push(declassify(ks[i])) }
+  o
+}
+
+fun revealN(a: &Slice<Secret<U8>>, n: U64): Bytes {
+  var o = Bytes()
+  for (i in 0u64 until n) { o.push(declassify(a[i])) }
+  o
+}
+
+fun wordsZero(st: &Array<U64, 32>, from: U64, to: U64): Bool {
+  for (i in from until to) { if (st[i] != 0u64) { return false } }
+  true
+}
+
+// st equal to snap in every word but a and b.
+fun stSameBut(st: &Array<U64, 32>, snap: &Array<U64, 32>, a: U64, b: U64): Bool {
+  for (i in 0u64 until 32u64) { if (i != a && i != b && st[i] != snap[i]) { return false } }
+  true
+}
+
+// Words 15 to 31 of st and bytes 96 to 127 of ks are reserved and zero (docs/DESIGN.md).
+fun reservedOk(st: &Array<U64, 32>, ks: &Array<Secret<U8>, 128>): Bool =
+  wordsZero(st, 15u64, 32u64) && ksNonzero(ks, 96u64, 128u64) == 0u64
+
+fun evIntact(ev: &Array<U64, 2>): Bool = ev[0u64] == A5W && ev[1u64] == A5W
+
+// The span of the e= value of a server-final that the library must report: the first
+// attribute named e (offset and length of its value in msg).
+fun evSpan(msg: &Bytes): (U64, U64) {
+  var start = 0u64
+  var off = 0u64
+  var len = 0u64
+  var found = false
+  for (i in 0u64 until msg.len + 1u64) {
+    if (i == msg.len || msg[i] == 44u8) {
+      if (!found && i >= start + 2u64 && msg[start] == 101u8 && msg[start + 1u64] == 61u8) {
+        found = true
+        off = start + 2u64
+        len = i - start - 2u64
+      }
+      start = i + 1u64
+    }
+  }
+  (off, len)
+}
+
+// The code of a refusal reason (the header of this file).
+fun reasonCode(reason: &Bytes): U64 {
+  if (same(reason, b"empty-message") || same(reason, b"bad-syntax")) { return E_MALFORMED }
+  if (same(reason, b"attribute-order") || same(reason, b"missing-attribute")) { return E_MALFORMED }
+  if (same(reason, b"signature-base64") || same(reason, b"signature-length")) { return E_MALFORMED }
+  if (same(reason, b"mandatory-extension")) { return E_EXTENSION }
+  if (startsWith(reason, b"nonce-")) { return E_NONCE }
+  if (startsWith(reason, b"salt-")) { return E_SALT }
+  if (same(reason, b"iteration-syntax")) { return E_ITERATIONS }
+  if (startsWith(reason, b"iteration-")) { return E_ITER_RANGE }
+  if (same(reason, b"server-error")) { return E_SERVER }
+  if (same(reason, b"downgrade")) { return E_DOWNGRADE }
+  if (same(reason, b"signature-mismatch")) { return E_SIGNATURE }
+  NONE
+}
+
+// The code strict_error names, 0 for none, NONE for a name that is not a code.
+fun strictCode(s: &Bytes): U64 {
+  if (s.len == 0u64) { return 0u64 }
+  if (same(s, b"E_PREP_PROHIBITED")) { return E_PREP_PROHIBITED }
+  if (same(s, b"E_PREP_NON_ASCII")) { return E_PREP_NON_ASCII }
+  NONE
+}
+
+// The class of a password or input by its bytes: 0 printable ASCII only (0x20-0x7E),
+// 1 a control byte (0x00-0x1F, 0x7F) anywhere, 2 a byte of 0x80 or above and no control.
+fun byteClass(b: &Bytes): U64 {
+  var ctl = false
+  var hi = false
+  for (i in 0u64 until b.len) {
+    if (b[i] < 32u8 || b[i] == 127u8) { ctl = true }
+    if (b[i] >= 128u8) { hi = true }
+  }
+  if (ctl) { 1u64 } else if (hi) { 2u64 } else { 0u64 }
+}
+
+fun classCode(c: U64): U64 {
+  if (c == 1u64) { return E_PREP_PROHIBITED }
+  if (c == 2u64) { return E_PREP_NON_ASCII }
+  0u64
+}
+
+// ---- one exchange ---------------------------------------------------------------------------
+
+// Everything of an exchange record that a client needs.
+data Ex(val user: Bytes, val pw: Bytes, val gs2: U64, val cbName: Bytes, val cbData: Bytes,
+  val nonce: Bytes, val entropy: Bytes, val cf1: Bytes, val sf: Bytes, val cf2: Bytes,
+  val sfin: Bytes)
+
+// gs2 flag of a header text, NONE if it is none of n,, y,, p=<name>,,.
+fun gs2Of(h: &Bytes): U64 {
+  if (same(h, b"n,,")) { return SCRAM_GS2_N }
+  if (same(h, b"y,,")) { return SCRAM_GS2_Y }
+  val p = h.len > 4u64 && h[0u64] == 112u8 && h[1u64] == 61u8
+  if (p && h[h.len - 1u64] == 44u8 && h[h.len - 2u64] == 44u8) { return SCRAM_GS2_P }
+  NONE
+}
+
+fun gs2Name(h: &Bytes): Bytes =
+  if (h.len > 4u64) { subBytes(h, 2u64, h.len - 4u64) } else { Bytes() }
+
+// Run one exchange through the exports. flags: sasl_scram_init's. viaEntropy: sasl_scram_start
+// with ex.entropy, else scramStartNonce with ex.nonce. exact: every out has exactly the length
+// of its message (after a call with one byte less, which must give E_SPACE and change nothing),
+// else 1212 bytes. wantFinal: client-final; wantCode: server_final's result.
+fun runExchange(t: &mut Tally, o: &mut Out, file: &Bytes, name: &Bytes, ex: &Ex, flags: U64,
+  viaEntropy: Bool, exact: Bool, label: &Bytes, wantFinal: &Bytes, wantCode: U64) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  var ev = newEv()
+  val r0 = sasl_scram_init(st, pb, ks, 0u64, 0u64, flags)
+  t.check(o, file, name, cat(label, b"/init"), r0 == 0u64)
+  t.check(o, file, name, cat(label, b"/init-reserved"), reservedOk(st, ks))
+  t.check(o, file, name, cat(label, b"/init-verified"), !sasl_scram_verified(st))
+  t.check(o, file, name, cat(label, b"/init-error"), sasl_scram_error(st) == 0u64)
+  // client-first
+  var ob = canary(OUTBUF)
+  val len1 = ex.cf1.len
+  if (exact) {
+    val st1 = st
+    val pb1 = pb
+    val ks1 = ksBytes(ks)
+    var sb = canary(OUTBUF)
+    val shortR = if (viaEntropy) {
+      sasl_scram_start(st, pb, ks, sb.sub(0u64, len1 - 1u64), ex.entropy, ex.user, ex.pw, ex.gs2,
+        ex.cbName, ex.cbData)
+    } else {
+      scramStartNonce(st, pb, ks, sb.sub(0u64, len1 - 1u64), ex.nonce, ex.user, ex.pw, ex.gs2,
+        ex.cbName, ex.cbData)
+    }
+    t.check(o, file, name, cat(label, b"/start-short"), shortR == E_SPACE)
+    t.check(o, file, name, cat(label, b"/start-short-out"), allOf(sb, 0xA5u8))
+    t.check(o, file, name, cat(label, b"/start-short-st"), stSameBut(st, st1, NONE, NONE))
+    t.check(o, file, name, cat(label, b"/start-short-pb"), same(pb, pb1))
+    t.check(o, file, name, cat(label, b"/start-short-ks"), same(ksBytes(ks), ks1))
+    t.check(o, file, name, cat(label, b"/start-short-error"), sasl_scram_error(st) == 0u64)
+  }
+  val lim1 = if (exact) { len1 } else { OUTBIG }
+  val n1 = if (viaEntropy) {
+    sasl_scram_start(st, pb, ks, ob.sub(0u64, lim1), ex.entropy, ex.user, ex.pw, ex.gs2,
+      ex.cbName, ex.cbData)
+  } else {
+    scramStartNonce(st, pb, ks, ob.sub(0u64, lim1), ex.nonce, ex.user, ex.pw, ex.gs2, ex.cbName,
+      ex.cbData)
+  }
+  t.check(o, file, name, cat(label, b"/start-len"), n1 == len1)
+  if (n1 != len1) { return }
+  t.eq(o, file, name, cat(label, b"/client-first"), ob.sub(0u64, len1), ex.cf1)
+  t.check(o, file, name, cat(label, b"/start-tail"), allOf(ob.sub(len1, OUTBUF - len1), 0xA5u8))
+  t.check(o, file, name, cat(label, b"/start-verified"), !sasl_scram_verified(st))
+  t.check(o, file, name, cat(label, b"/start-error"), sasl_scram_error(st) == 0u64)
+  t.check(o, file, name, cat(label, b"/start-ks"), ksNonzero(ks, 0u64, 64u64) > 0u64)
+  t.check(o, file, name, cat(label, b"/start-reserved"), reservedOk(st, ks))
+  // client-final
+  val len2 = wantFinal.len
+  var ob2 = canary(OUTBUF)
+  if (exact) {
+    val st1 = st
+    val pb1 = pb
+    val ks1 = ksBytes(ks)
+    var sb = canary(OUTBUF)
+    val shortR = sasl_scram_server_first(st, pb, ks, sb.sub(0u64, len2 - 1u64), ex.sf)
+    t.check(o, file, name, cat(label, b"/server-first-short"), shortR == E_SPACE)
+    t.check(o, file, name, cat(label, b"/server-first-short-out"), allOf(sb, 0xA5u8))
+    t.check(o, file, name, cat(label, b"/server-first-short-st"), stSameBut(st, st1, NONE, NONE))
+    t.check(o, file, name, cat(label, b"/server-first-short-pb"), same(pb, pb1))
+    t.check(o, file, name, cat(label, b"/server-first-short-ks"), same(ksBytes(ks), ks1))
+    t.check(o, file, name, cat(label, b"/server-first-short-error"), sasl_scram_error(st) == 0u64)
+  }
+  val lim2 = if (exact) { len2 } else { OUTBIG }
+  val n2 = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, lim2), ex.sf)
+  t.check(o, file, name, cat(label, b"/server-first-len"), n2 == len2)
+  if (n2 != len2) { return }
+  t.eq(o, file, name, cat(label, b"/client-final"), ob2.sub(0u64, len2), wantFinal)
+  t.check(o, file, name, cat(label, b"/server-first-tail"),
+    allOf(ob2.sub(len2, OUTBUF - len2), 0xA5u8))
+  t.check(o, file, name, cat(label, b"/server-first-verified"), !sasl_scram_verified(st))
+  t.check(o, file, name, cat(label, b"/server-first-error"), sasl_scram_error(st) == 0u64)
+  t.check(o, file, name, cat(label, b"/server-first-ks-password-erased"),
+    ksNonzero(ks, 0u64, 64u64) == 0u64)
+  t.check(
+    o,
+    file,
+    name,
+    cat(label, b"/server-first-ks-server-key"),
+    ksNonzero(ks, 64u64, 96u64) > 0u64
+  )
+  t.check(o, file, name, cat(label, b"/server-first-reserved"), reservedOk(st, ks))
+  // server-final
+  val n3 = sasl_scram_server_final(st, pb, ks, ex.sfin, ev)
+  t.check(o, file, name, cat(label, b"/server-final"), n3 == wantCode)
+  t.check(
+    o,
+    file,
+    name,
+    cat(label, b"/server-final-verified"),
+    sasl_scram_verified(st) == (wantCode == 0u64)
+  )
+  t.check(o, file, name, cat(label, b"/server-final-ks"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+  t.check(o, file, name, cat(label, b"/server-final-ev"), evIntact(ev))
+  val wantErr = if (wantCode == 0u64) { 0u64 } else { wantCode }
+  t.check(o, file, name, cat(label, b"/server-final-error"), sasl_scram_error(st) == wantErr)
+  // one more call: E_STATE, and a success is not left standing
+  val n4 = sasl_scram_server_final(st, pb, ks, ex.sfin, ev)
+  t.check(o, file, name, cat(label, b"/after"), n4 == E_STATE)
+  t.check(o, file, name, cat(label, b"/after-verified"), !sasl_scram_verified(st))
+  t.check(o, file, name, cat(label, b"/after-ev"), evIntact(ev))
+  t.check(o, file, name, cat(label, b"/after-ks"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+  val firstErr = if (wantCode == 0u64) { E_STATE } else { wantCode }
+  t.check(o, file, name, cat(label, b"/after-error"), sasl_scram_error(st) == firstErr)
+  var ob5 = canary(64u64)
+  val n5 = sasl_scram_start(st, pb, ks, ob5, ex.entropy, ex.user, ex.pw, ex.gs2, ex.cbName,
+    ex.cbData)
+  t.check(o, file, name, cat(label, b"/after-start"), n5 == E_STATE && allOf(ob5, 0xA5u8))
+  // wipe
+  sasl_scram_wipe(st, pb, ks)
+  t.check(o, file, name, cat(label, b"/wipe-st"), wordsZero(st, 0u64, 32u64))
+  t.check(o, file, name, cat(label, b"/wipe-pb"), allOf(pb, 0u8))
+  t.check(o, file, name, cat(label, b"/wipe-ks"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+  t.check(o, file, name, cat(label, b"/wipe-verified"), !sasl_scram_verified(st))
+  t.check(o, file, name, cat(label, b"/wipe-error"), sasl_scram_error(st) == E_STATE)
+}
+
+// start refused with `code` (the password without SCRAM_RAW_PASSWORD): nothing is written but
+// the end of the exchange, and every later call gives E_STATE.
+fun runRefusedStart(t: &mut Tally, o: &mut Out, file: &Bytes, name: &Bytes, ex: &Ex, flags: U64,
+  viaEntropy: Bool, label: &Bytes, code: U64) {
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  var ev = newEv()
+  val r0 = sasl_scram_init(st, pb, ks, 0u64, 0u64, flags)
+  t.check(o, file, name, cat(label, b"/init"), r0 == 0u64)
+  // a refusal writes nothing: not even into pb, which holds nothing of the exchange yet
+  for (i in 0u64 until 4224u64) { pb[i] = 0x5Au8 }
+  val st1 = st
+  val pb1 = pb
+  var ob = canary(OUTBUF)
+  val n1 = if (viaEntropy) {
+    sasl_scram_start(st, pb, ks, ob.sub(0u64, OUTBIG), ex.entropy, ex.user, ex.pw, ex.gs2,
+      ex.cbName, ex.cbData)
+  } else {
+    scramStartNonce(st, pb, ks, ob.sub(0u64, OUTBIG), ex.nonce, ex.user, ex.pw, ex.gs2,
+      ex.cbName, ex.cbData)
+  }
+  t.check(o, file, name, cat(label, b"/start"), n1 == code)
+  t.check(o, file, name, cat(label, b"/start-out"), allOf(ob, 0xA5u8))
+  t.check(o, file, name, cat(label, b"/start-pb"), same(pb, pb1))
+  t.check(o, file, name, cat(label, b"/start-st"), stSameBut(st, st1, 1u64, 2u64))
+  t.check(o, file, name, cat(label, b"/start-ks"), ksNonzero(ks, 0u64, 128u64) == 0u64)
+  t.check(o, file, name, cat(label, b"/start-verified"), !sasl_scram_verified(st))
+  t.check(o, file, name, cat(label, b"/start-error"), sasl_scram_error(st) == code)
+  var ob2 = canary(OUTBUF)
+  val n2 = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, OUTBIG), ex.sf)
+  t.check(o, file, name, cat(label, b"/then-server-first"), n2 == E_STATE && allOf(ob2, 0xA5u8))
+  val n3 = sasl_scram_server_final(st, pb, ks, ex.sfin, ev)
+  t.check(o, file, name, cat(label, b"/then-server-final"), n3 == E_STATE && evIntact(ev))
+  t.check(o, file, name, cat(label, b"/then-verified"), !sasl_scram_verified(st))
+  t.check(o, file, name, cat(label, b"/then-error"), sasl_scram_error(st) == code)
+  sasl_scram_wipe(st, pb, ks)
+}
+
+// ---- expected client-finals that no file holds ----------------------------------------------
+
+// The client-final of the two server-first `ok` records that name none, and the raw-mode
+// client-finals of x07 to x10 (passwords that SASLprep changes, hashed as given): proofs
+// computed by Python 3 (hashlib.pbkdf2_hmac, hmac, hashlib.sha256) from the record's
+// AuthMessage, the password's bytes, the salt and the count, and checked by `openssl kdf
+// PBKDF2`, `openssl mac HMAC` and `openssl dgst`.
+fun knownProof(name: &Bytes): Bytes {
+  if (same(name, b"x07-saslprep-nbsp")) { return b"uBY6ZekMs1BbzQ1jM8uVCYIXaBp1R2oI8kC/kMe9cuA=" }
+  if (same(name, b"x08-saslprep-softhyphen")) {
+    return b"//tSsdoaG19hV6Sm3Z9AkgRjQRqYXTcxxIaoleIDLUY="
+  }
+  if (same(name, b"x09-saslprep-roman-nine")) {
+    return b"UPDCU7e9734hSeNIuu5AECN1x9C5maT1wxLXLpi4ru8="
+  }
+  if (same(
+    name,
+    b"x10-saslprep-ordinal"
+  )) { return b"0ChWKFytealM9VdkLpHXHuiQNnrpEMmslca+FKNwsvw=" }
+  if (same(name, b"sf-truncated-in-i-value")) {
+    return b"0ByS2g6XZEtov8MR140MFRsEfy8/X+bacfpPofVtKjE="
+  }
+  if (same(name, b"sf-salt-1024-bytes")) { return b"PNwqBMzkfDNTxeNS+FYL65Mzqfvz67FcU3BNWhpy+H4=" }
+  Bytes()
+}
+
+// ---- exchanges ------------------------------------------------------------------------------
+
+fun runExchangeRecord(t: &mut Tally, o: &mut Out, file: &Bytes, tv: &Tv, r: U64) {
+  val name = tv.name(r)
+  val fields = tv.has(r, b"user") && tv.has(r, b"client_nonce") && tv.has(r, b"client_first") &&
+    tv.has(r, b"server_first") && tv.has(r, b"client_final") && tv.has(r, b"server_final") &&
+    tv.has(r, b"gs2_header") && tv.hexOk(r, b"password_utf8") && tv.hexOk(r, b"cbind_data")
+  t.check(o, file, name, b"exchange/fields", fields)
+  if (!fields) { return }
+  val header = tv.text(r, b"gs2_header")
+  val gs2 = gs2Of(header)
+  // a client never sends an authzid: x13 is server-side, counted and skipped
+  if (gs2 == NONE) {
+    t.skip(o, file, name, b"server-side: an authzid, which a client never sends")
+    return
+  }
+  t.used()
+  val pw = tv.hex(r, b"password_utf8")
+  val cbData = tv.hex(r, b"cbind_data")
+  val cbName = if (gs2 == SCRAM_GS2_P) { gs2Name(header) } else { Bytes() }
+  val nonce = tv.text(r, b"client_nonce")
+  val hasEntropy = tv.hexOk(r, b"entropy")
+  // the entropy: the record's, or the nonce's decoding when it is the base64 of 18 to 64 bytes
+  var entropy = Bytes()
+  var viaEntropy = false
+  if (hasEntropy) {
+    entropy = tv.hex(r, b"entropy")
+    viaEntropy = true
+    t.eq(o, file, name, b"exchange/nonce-is-base64-of-entropy", b64(entropy), nonce)
+  } else if (nonce.len >= 24u64 && nonce.len <= 88u64 && b64Canon(nonce)) {
+    entropy = b64Dec(nonce)
+    viaEntropy = entropy.len >= 18u64 && entropy.len <= 64u64
+  }
+  val cf1 = tv.text(r, b"client_first")
+  val cf2 = tv.text(r, b"client_final")
+  val ex = Ex(tv.text(r, b"user"), pw.share(), gs2, cbName, cbData.share(), nonce.share(),
+    entropy, cf1.share(), tv.text(r, b"server_first"), cf2.share(), tv.text(r, b"server_final"))
+  // the record against itself and the RFC's grammar: c= is the base64 of header and data
+  if (tv.has(r, b"client_final_without_proof")) {
+    var hd = Bytes()
+    hd.append(header)
+    hd.append(cbData)
+    val cwp = cat(b"c=", b64(hd))
+    t.check(
+      o,
+      file,
+      name,
+      b"exchange/record-c=",
+      startsWith(tv.text(r, b"client_final_without_proof"), cwp)
+    )
+  }
+  if (tv.has(r, b"password")) { t.eq(
+    o,
+    file,
+    name,
+    b"exchange/record-password",
+    pw,
+    tv.text(r, b"password")
+  ) }
+  val cls = byteClass(pw)
+  val raw = tv.has(r, b"flags") && same(tv.text(r, b"flags"), b"raw")
+  val hasStrict = tv.has(r, b"strict_error")
+  val strict = strictCode(tv.text(r, b"strict_error"))
+  t.check(o, file, name, b"exchange/strict-error-known", strict != NONE)
+  if (raw || hasStrict) {
+    // a raw record: its password holds a byte outside 0x20-0x7E, so the code is never empty
+    t.check(o, file, name, b"exchange/raw-record", raw && hasStrict)
+    t.check(o, file, name, b"exchange/strict-error-nonempty", strict != 0u64 && strict != NONE)
+    t.check(o, file, name, b"exchange/strict-error-is-the-bytes", strict == classCode(cls))
+  }
+  if (raw) {
+    runExchange(t, o, file, name, ex, SCRAM_RAW_PASSWORD, false, false, b"raw/nonce", cf2, 0u64)
+    runExchange(
+      t,
+      o,
+      file,
+      name,
+      ex,
+      SCRAM_RAW_PASSWORD,
+      false,
+      true,
+      b"raw/nonce/exact",
+      cf2,
+      0u64
+    )
+    if (viaEntropy) {
+      runExchange(t, o, file, name, ex, SCRAM_RAW_PASSWORD, true, false, b"raw/entropy", cf2, 0u64)
+      runExchange(
+        t,
+        o,
+        file,
+        name,
+        ex,
+        SCRAM_RAW_PASSWORD,
+        true,
+        true,
+        b"raw/entropy/exact",
+        cf2,
+        0u64
+      )
+      runRefusedStart(t, o, file, name, ex, 0u64, true, b"strict/entropy", classCode(cls))
+    }
+    runRefusedStart(t, o, file, name, ex, 0u64, false, b"strict/nonce", classCode(cls))
+  } else if (cls != 0u64) {
+    // a password that is not printable ASCII, without the flag: refused at start. With
+    // SCRAM_RAW_PASSWORD the exchange runs on the password's own bytes, which are not
+    // SASLprep's, so the server's signature does not match (x07 to x10).
+    runRefusedStart(t, o, file, name, ex, 0u64, false, b"strict/nonce", classCode(cls))
+    if (viaEntropy) {
+      runRefusedStart(t, o, file, name, ex, 0u64, true, b"strict/entropy", classCode(cls))
+    }
+    val proof = knownProof(name)
+    var want = Bytes()
+    var cut = 0u64
+    for (i in 0u64 until cf2.len) {
+      if (cut == 0u64 && cf2[i] == 112u8 && i >= 1u64 && cf2[i - 1u64] == 44u8) { cut = i + 2u64 }
+    }
+    t.check(o, file, name, b"exchange/raw-expectation", proof.len == 44u64 && cut > 0u64)
+    want.append(subBytes(cf2, 0u64, cut))
+    want.append(proof)
+    runExchange(
+      t,
+      o,
+      file,
+      name,
+      ex,
+      SCRAM_RAW_PASSWORD,
+      false,
+      false,
+      b"raw/nonce",
+      want,
+      E_SIGNATURE
+    )
+    runExchange(
+      t,
+      o,
+      file,
+      name,
+      ex,
+      SCRAM_RAW_PASSWORD,
+      false,
+      true,
+      b"raw/nonce/exact",
+      want,
+      E_SIGNATURE
+    )
+  } else {
+    runExchange(t, o, file, name, ex, 0u64, false, false, b"nonce", cf2, 0u64)
+    runExchange(t, o, file, name, ex, 0u64, false, true, b"nonce/exact", cf2, 0u64)
+    // printable ASCII: SCRAM_RAW_PASSWORD hashes the same bytes (SASLprep is the identity)
+    runExchange(t, o, file, name, ex, SCRAM_RAW_PASSWORD, false, false, b"printable-raw", cf2, 0u64)
+    if (viaEntropy) {
+      runExchange(t, o, file, name, ex, 0u64, true, false, b"entropy", cf2, 0u64)
+      runExchange(t, o, file, name, ex, 0u64, true, true, b"entropy/exact", cf2, 0u64)
+    }
+  }
+}
+
+// ---- negative records -----------------------------------------------------------------------
+
+// init with the record's floor and cap, then sasl_scram_start (scramStartNonce) for user
+// "user", password "pencil" and the record's header; the record's client-first must come out.
+fun negStart(t: &mut Tally, o: &mut Out, file: &Bytes, name: &Bytes, st: &mut Array<U64, 32>,
+  pb: &mut Array<U8, 4224>, ks: &mut Array<Secret<U8>, 128>, tv: &Tv, r: U64): Bool {
+  val header = tv.text(r, b"gs2_header")
+  val gs2 = gs2Of(header)
+  val cbName = if (gs2 == SCRAM_GS2_P) { gs2Name(header) } else { Bytes() }
+  val cbData = tv.hex(r, b"cbind_data")
+  val floor =
+    if (tv.has(r, b"iteration_floor")) { decParse(tv.text(r, b"iteration_floor")) } else { 1u64 }
+  val cap = if (tv.has(r, b"iteration_cap")) {
+    decParse(tv.text(r, b"iteration_cap"))
+  } else {
+    2147483647u64
+  }
+  val r0 = sasl_scram_init(st, pb, ks, floor, cap, 0u64)
+  t.check(o, file, name, b"negative/init", r0 == 0u64)
+  var ob = canary(OUTBUF)
+  val n = scramStartNonce(st, pb, ks, ob.sub(0u64, OUTBIG), tv.text(r, b"client_nonce"), b"user",
+    b"pencil", gs2, cbName, cbData)
+  val want = cat(header, tv.text(r, b"client_first_bare"))
+  t.check(o, file, name, b"negative/start", n == want.len)
+  if (n != want.len) { return false }
+  t.eq(o, file, name, b"negative/client-first", ob.sub(0u64, n), want)
+  t.check(o, file, name, b"negative/start-tail", allOf(ob.sub(n, OUTBUF - n), 0xA5u8))
+  true
+}
+
+fun runNegativeRecord(t: &mut Tally, o: &mut Out, file: &Bytes, tv: &Tv, r: U64) {
+  val name = tv.name(r)
+  val step = tv.text(r, b"step")
+  val expect = tv.text(r, b"expect")
+  val reason = tv.text(r, b"reason")
+  val isFirst = same(step, b"server-first")
+  val isOk = same(expect, b"ok")
+  val shape = tv.has(r, b"gs2_header") && tv.has(r, b"client_nonce") &&
+    tv.has(r, b"client_first_bare") && (!tv.has(r, b"cbind_data") || tv.hexOk(r, b"cbind_data")) &&
+    (isFirst || same(step, b"server-final")) && (isOk || same(expect, b"refuse"))
+  val hasMsg = if (isFirst) {
+    tv.has(r, b"server_first") || tv.hexOk(r, b"server_first_hex")
+  } else {
+    tv.has(r, b"server_final") || tv.hexOk(r, b"server_final_hex")
+  }
+  val code = if (isOk) { 0u64 } else { reasonCode(reason) }
+  t.check(o, file, name, b"negative/fields", shape && hasMsg && code != NONE)
+  if (!shape || !hasMsg || code == NONE) { return }
+  t.used()
+  var st = newSt()
+  var pb = newPb()
+  var ks = newKs()
+  var ev = newEv()
+  if (!negStart(t, o, file, name, st, pb, ks, tv, r)) { return }
+  val header = tv.text(r, b"gs2_header")
+  if (isFirst) {
+    val msg = tv.msg(r, b"server_first")
+    val pb1 = pb
+    val st1 = st
+    var ob = canary(OUTBUF)
+    val n = sasl_scram_server_first(st, pb, ks, ob.sub(0u64, OUTBIG), msg)
+    if (isOk) {
+      t.check(o, file, name, b"negative/ok", n < SASL_ERR && n >= 50u64)
+      if (n >= SASL_ERR || n > OUTBIG) { return }
+      // c=<header and data>,r=<combined nonce>,p=<44 characters>
+      var hd = Bytes()
+      hd.append(header)
+      hd.append(tv.hex(r, b"cbind_data"))
+      var comb = Bytes()
+      var k = 2u64
+      for (i in 2u64 until msg.len) { if (k == i && msg[i] != 44u8) { k = i + 1u64 } }
+      comb.append(subBytes(msg, 2u64, k - 2u64))
+      var pre = Bytes()
+      pre.append(b"c=")
+      pre.append(b64(hd))
+      pre.append(b",r=")
+      pre.append(comb)
+      pre.append(b",p=")
+      t.check(o, file, name, b"negative/ok-length", n == pre.len + 44u64)
+      t.eq(o, file, name, b"negative/ok-prefix", ob.sub(0u64, pre.len), pre)
+      val proof = knownProof(name)
+      if (proof.len > 0u64) {
+        t.eq(o, file, name, b"negative/ok-proof", ob.sub(pre.len, 44u64), proof)
+      }
+      t.check(o, file, name, b"negative/ok-tail", allOf(ob.sub(n, OUTBUF - n), 0xA5u8))
+      t.check(o, file, name, b"negative/ok-verified", !sasl_scram_verified(st))
+      t.check(o, file, name, b"negative/ok-error", sasl_scram_error(st) == 0u64)
+      t.check(o, file, name, b"negative/ok-ks", ksNonzero(ks, 0u64, 64u64) == 0u64 &&
+          ksNonzero(ks, 64u64, 96u64) > 0u64 && ksNonzero(ks, 96u64, 128u64) == 0u64)
+    } else {
+      t.check(o, file, name, b"negative/code", n == code)
+      t.check(o, file, name, b"negative/out-untouched", allOf(ob, 0xA5u8))
+      t.check(o, file, name, b"negative/pb-untouched", same(pb, pb1))
+      t.check(o, file, name, b"negative/st-only-phase-and-error", stSameBut(st, st1, 1u64, 2u64))
+      t.check(o, file, name, b"negative/ks-erased", ksNonzero(ks, 0u64, 128u64) == 0u64)
+      t.check(o, file, name, b"negative/verified", !sasl_scram_verified(st))
+      t.check(o, file, name, b"negative/error", sasl_scram_error(st) == code)
+      var ob2 = canary(OUTBUF)
+      val n2 = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, OUTBIG), msg)
+      t.check(o, file, name, b"negative/again", n2 == E_STATE && allOf(ob2, 0xA5u8))
+      val n3 =
+        sasl_scram_server_final(st, pb, ks, b"v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=", ev)
+      t.check(o, file, name, b"negative/then-final", n3 == E_STATE && evIntact(ev))
+      t.check(o, file, name, b"negative/then-error", sasl_scram_error(st) == code)
+      t.check(o, file, name, b"negative/then-verified", !sasl_scram_verified(st))
+    }
+  } else {
+    // server-final: the genuine server-first first
+    val sf = tv.text(r, b"server_first")
+    t.check(o, file, name, b"negative/has-server-first", tv.has(r, b"server_first"))
+    var ob = canary(OUTBUF)
+    val n1 = sasl_scram_server_first(st, pb, ks, ob.sub(0u64, OUTBIG), sf)
+    t.check(o, file, name, b"negative/genuine-server-first", n1 < SASL_ERR)
+    if (n1 >= SASL_ERR) { return }
+    val msg = tv.msg(r, b"server_final")
+    val pb1 = pb
+    val st1 = st
+    val n = sasl_scram_server_final(st, pb, ks, msg, ev)
+    if (isOk) {
+      t.check(o, file, name, b"negative/ok", n == 0u64)
+      t.check(o, file, name, b"negative/ok-verified", sasl_scram_verified(st))
+      t.check(o, file, name, b"negative/ok-error", sasl_scram_error(st) == 0u64)
+      t.check(o, file, name, b"negative/ok-ks", ksNonzero(ks, 0u64, 128u64) == 0u64)
+      t.check(o, file, name, b"negative/ok-ev", evIntact(ev))
+    } else {
+      t.check(o, file, name, b"negative/code", n == code)
+      t.check(o, file, name, b"negative/pb-untouched", same(pb, pb1))
+      t.check(o, file, name, b"negative/st-only-phase-and-error", stSameBut(st, st1, 1u64, 2u64))
+      t.check(o, file, name, b"negative/ks-erased", ksNonzero(ks, 0u64, 128u64) == 0u64)
+      t.check(o, file, name, b"negative/verified", !sasl_scram_verified(st))
+      t.check(o, file, name, b"negative/error", sasl_scram_error(st) == code)
+      if (code == E_SERVER || code == E_DOWNGRADE) {
+        val (off, len) = evSpan(msg)
+        t.check(o, file, name, b"negative/ev", ev[0u64] == off && ev[1u64] == len && len > 0u64)
+      } else {
+        t.check(o, file, name, b"negative/ev-untouched", evIntact(ev))
+      }
+      var ob2 = canary(OUTBUF)
+      val n2 = sasl_scram_server_first(st, pb, ks, ob2.sub(0u64, OUTBIG), sf)
+      t.check(o, file, name, b"negative/then-first", n2 == E_STATE && allOf(ob2, 0xA5u8))
+      var ev2 = newEv()
+      val n3 = sasl_scram_server_final(st, pb, ks, msg, ev2)
+      t.check(o, file, name, b"negative/then-final", n3 == E_STATE && evIntact(ev2))
+      t.check(o, file, name, b"negative/then-error", sasl_scram_error(st) == code)
+      t.check(o, file, name, b"negative/then-verified", !sasl_scram_verified(st))
+    }
+  }
+  sasl_scram_wipe(st, pb, ks)
+}
+
+// ---- SASLprep records -----------------------------------------------------------------------
+
+fun runPrepRecord(t: &mut Tally, o: &mut Out, file: &Bytes, tv: &Tv, r: U64) {
+  val name = tv.name(r)
+  val fields = tv.has(r, b"input_utf8") && tv.has(r, b"stored") && tv.has(r, b"query")
+  t.check(o, file, name, b"saslprep/fields", fields)
+  if (!fields) { return }
+  val utf8 = tv.text(r, b"input_utf8")
+  if (same(utf8, b"none")) {
+    t.skip(o, file, name, b"no UTF-8 form (input_utf8 = none): there are no bytes to give")
+    return
+  }
+  t.check(o, file, name, b"saslprep/input-hex", hexValid(utf8))
+  if (!hexValid(utf8)) { return }
+  t.used()
+  val inp = hexDecode(utf8)
+  val cls = byteClass(inp)
+  val code = classCode(cls)
+  val stored = tv.text(r, b"stored")
+  val query = tv.text(r, b"query")
+  // the record against the ASCII rule: an accepted input comes back as it is
+  if (cls == 0u64) {
+    t.eq(o, file, name, b"saslprep/record-stored", stored, cat(b"ok:", utf8))
+    t.eq(o, file, name, b"saslprep/record-query", query, cat(b"ok:", utf8))
+  } else if (cls == 1u64) {
+    t.check(o, file, name, b"saslprep/record-stored-refuse", startsWith(stored, b"refuse:"))
+  }
+  for (f in 0u64 until 2u64) {
+    val label = if (f == 0u64) { b"saslprep/stored" } else { b"saslprep/query" }
+    val need = sasl_saslprep_out_max(inp.len)
+    var a: Array<Secret<U8>, 256> = [0xA5; 256]
+    val n = sasl_saslprep(a.sub(0u64, need), inp, f)
+    if (cls == 0u64) {
+      t.check(o, file, name, cat(label, b"/length"), n == inp.len)
+      val all = revealN(a, 256u64)
+      if (n == inp.len) {
+        t.eq(o, file, name, cat(label, b"/bytes"), all.sub(0u64, n), inp)
+        t.check(o, file, name, cat(label, b"/tail"), allOf(all.sub(n, 256u64 - n), 0xA5u8))
+      }
+    } else {
+      t.check(o, file, name, cat(label, b"/code"), n == code)
+      t.check(o, file, name, cat(label, b"/untouched"), allOf(revealN(a, 256u64), 0xA5u8))
+    }
+    // out one byte short (an out of 0 bytes for the empty input): the order is the flag, the
+    // verdict, then the space
+    var b: Array<Secret<U8>, 256> = [0xA5; 256]
+    val shortLen = if (inp.len == 0u64) { 0u64 } else { need - 1u64 }
+    val n2 = sasl_saslprep(b.sub(0u64, shortLen), inp, f)
+    val want2 = if (cls == 0u64) { if (inp.len == 0u64) { 0u64 } else { E_SPACE } } else { code }
+    t.check(o, file, name, cat(label, b"/short"), n2 == want2)
+    t.check(o, file, name, cat(label, b"/short-untouched"), allOf(revealN(b, 256u64), 0xA5u8))
+  }
+}
+
+// ---- one file -------------------------------------------------------------------------------
+
+fun katFile(t: &mut Tally, out: &mut Out, file: &Bytes, tv: &Tv) {
+  t.check(out, file, b"-", b"parse/lines", tv.bad == 0u64)
+  for (r in 0u64 until tv.count()) {
+    val name = tv.name(r)
+    val kind = tv.kind(r)
+    if (kind == KIND_EXCHANGE) {
+      runExchangeRecord(t, out, file, tv, r)
+    } else if (kind == KIND_NEGATIVE) {
+      runNegativeRecord(t, out, file, tv, r)
+    } else if (kind == KIND_SASLPREP) {
+      runPrepRecord(t, out, file, tv, r)
+    } else {
+      t.check(out, file, name, b"kind", false)
+    }
+    t.check(out, file, name, b"name", tv.has(r, b"name"))
+  }
+}
+
+// ---- the harness's own parts ----------------------------------------------------------------
+
+// Checks of what does not use the library: if one fails, the harness is wrong, not the
+// library. RFC 4648 §10's vectors for base64.
+fun selfChecks(t: &mut Tally, out: &mut Out) {
+  val f = b"self"
+  t.check(out, f, b"hex", b"valid", hexValid(b"") && hexValid(b"00ff10ab") && hexValid(b"AbCd"))
+  t.check(out, f, b"hex", b"odd-length", !hexValid(b"abc"))
+  t.check(out, f, b"hex", b"bad-digit", !hexValid(b"0g") && !hexValid(b"zz") && !hexValid(b" 0"))
+  t.eq(out, f, b"hex", b"decode", hexDecode(b"00ff10ab"), x"00ff10ab")
+  t.eq(out, f, b"hex", b"decode-upper", hexDecode(b"0AfF"), x"0aff")
+  t.eq(out, f, b"hex", b"encode", hexEncode(x"00ff10ab7e"), b"00ff10ab7e")
+  t.eq(out, f, b"hex", b"encode-empty", hexEncode(b""), b"")
+  t.check(out, f, b"dec", b"valid", decValid(b"0", 9u64) && decValid(b"4096", 4294967295u64))
+  t.check(
+    out,
+    f,
+    b"dec",
+    b"invalid",
+    !decValid(b"", 9u64) && !decValid(b"-1", 9u64) && !decValid(b"1a", 99u64)
+  )
+  t.check(
+    out,
+    f,
+    b"dec",
+    b"parse",
+    decParse(b"0") == 0u64 && decParse(b"2147483647") == 2147483647u64
+  )
+  t.eq(out, f, b"b64", b"empty", b64(b""), b"")
+  t.eq(out, f, b"b64", b"f", b64(b"f"), b"Zg==")
+  t.eq(out, f, b"b64", b"fo", b64(b"fo"), b"Zm8=")
+  t.eq(out, f, b"b64", b"foo", b64(b"foo"), b"Zm9v")
+  t.eq(out, f, b"b64", b"foob", b64(b"foob"), b"Zm9vYg==")
+  t.eq(out, f, b"b64", b"fooba", b64(b"fooba"), b"Zm9vYmE=")
+  t.eq(out, f, b"b64", b"foobar", b64(b"foobar"), b"Zm9vYmFy")
+  t.eq(out, f, b"b64", b"plus-slash", b64(x"fbff"), b"+/8=")
+  t.eq(out, f, b"b64dec", b"f", b64Dec(b"Zg=="), b"f")
+  t.eq(out, f, b"b64dec", b"fo", b64Dec(b"Zm8="), b"fo")
+  t.eq(out, f, b"b64dec", b"foobar", b64Dec(b"Zm9vYmFy"), b"foobar")
+  t.eq(out, f, b"b64dec", b"plus-slash", b64Dec(b"+/8="), x"fbff")
+  t.eq(out, f, b"b64dec", b"empty", b64Dec(b""), b"")
+  // the nonce of x01 is the base64 of 18 bytes (the RFC 7677 nonce, 20 characters, is not)
+  t.check(out, f, b"b64canon", b"x01", b64Canon(b"fyko+d2lbbFgONRv9qkxdawL"))
+  t.check(out, f, b"b64canon", b"x01-bytes", b64Dec(b"fyko+d2lbbFgONRv9qkxdawL").len == 18u64)
+  t.check(out, f, b"b64canon", b"rfc-nonce", !b64Canon(b"rOprNGfwEbeRWgbNEkqO%"))
+  t.check(out, f, b"b64canon", b"pad-bits", !b64Canon(b"AB==") && b64Canon(b"AA=="))
+  t.check(out, f, b"b64canon", b"pad-middle", !b64Canon(b"AA==AAAA") && !b64Canon(b"A=AA"))
+  // the parser
+  var text = Bytes()
+  text.append(b"# comment = x\n\n\nname = a\nk=v=w==\n  spaced   =   1 2  \n")
+  text.append(b"# in a record\nempty =\n\n\nname = b\r\nk = \r\n\nname = c\nlast = z")
+  val tv = parse(text)
+  t.check(out, f, b"parse", b"records", tv.count() == 3u64 && tv.bad == 0u64)
+  t.eq(out, f, b"parse", b"name", tv.text(0u64, b"name"), b"a")
+  t.eq(out, f, b"parse", b"first-equals", tv.text(0u64, b"k"), b"v=w==")
+  t.eq(out, f, b"parse", b"spaces", tv.text(0u64, b"spaced"), b"1 2")
+  t.check(out, f, b"parse", b"empty", tv.has(0u64, b"empty") && tv.text(0u64, b"empty").len == 0u64)
+  t.eq(out, f, b"parse", b"crlf", tv.text(1u64, b"name"), b"b")
+  t.eq(out, f, b"parse", b"no-final-newline", tv.text(2u64, b"last"), b"z")
+  val junk = parse(b"name = a\nno equals here\n= x\n")
+  t.check(out, f, b"parse", b"bad-lines", junk.bad == 2u64 && junk.count() == 1u64)
+  // the tables of this file
+  t.check(out, f, b"codes", b"reason-codes", reasonCode(b"nonce-prefix") == E_NONCE &&
+      reasonCode(b"salt-too-long") == E_SALT &&
+      reasonCode(b"iteration-above-cap") == E_ITER_RANGE &&
+      reasonCode(b"iteration-syntax") == E_ITERATIONS && reasonCode(b"nonsense") == NONE)
+  t.check(out, f, b"codes", b"class", byteClass(b"pencil ~") == 0u64 && byteClass(x"0a") == 1u64 &&
+      byteClass(x"7f") == 1u64 && byteClass(x"ff") == 2u64 && byteClass(x"ff00") == 1u64)
+  t.check(out, f, b"codes", b"gs2", gs2Of(b"n,,") == 0u64 && gs2Of(b"y,,") == 1u64 &&
+      gs2Of(b"p=tls-server-end-point,,") == 2u64 && gs2Of(b"n,a=admin,") == NONE)
+  t.eq(out, f, b"codes", b"gs2-name", gs2Name(b"p=tls-server-end-point,,"), b"tls-server-end-point")
+  val (off, len) = evSpan(b"v=abc,e=other,x=1")
+  t.check(out, f, b"codes", b"ev-span", off == 8u64 && len == 5u64)
+  val (off2, len2) = evSpan(b"e=invalid-proof,x=1")
+  t.check(out, f, b"codes", b"ev-span-first", off2 == 2u64 && len2 == 13u64)
+}
+
+fun main(io: Io): U8 {
+  val (out, _, _, fs, _, _, _, args) = io
+  var t = Tally(0u64, 0u64, 0u64, 0u64)
+  selfChecks(t, out)
+  if (args.len() == 0u64) {
+    out.println("usage: kat FILE.tv...   (run from the package root)")
+    return 2u8
+  }
+  // every file's records first, so that `records N` comes before any check
+  var records = 0u64
+  for (a in 0u64 until args.len()) {
+    val path = args.bytes(a)
+    var text = Bytes()
+    if (readFile(fs, path, text)) {
+      records = records + parse(text).count()
+    } else {
+      t.check(out, path, b"-", b"open", false)
+    }
+  }
+  out.println("records $records")
+  for (a in 0u64 until args.len()) {
+    val path = args.bytes(a)
+    var text = Bytes()
+    if (readFile(fs, path, text)) {
+      val tv = parse(text)
+      katFile(t, out, path, tv)
+    }
+  }
+  // every record was used or skipped, with its reason, once
+  t.check(out, b"-", b"-", b"accounting", t.used + t.skipped == records)
+  out.println("$records records, ${t.pass} passed, ${t.fail} failed")
+  if (t.fail > 0u64) { 1u8 } else { 0u8 }
+}

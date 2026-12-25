@@ -1,0 +1,306 @@
+# clever.lock (SPEC-v3 §8.4): the trust surface of every dependency this package
+# uses. Written by `clever lock --accept`; `clever build` fails when it differs.
+version 1
+toolchain clever sha256:1fd659ceac7d420d5bd6e2b28af00cf3ad26580989633ba69ee39e0f1d24c506
+dep kdf
+  def kdf::/hash::HKDF_SHA256_INFO_MAX const code=sha256:0b3ae4dac656e5a1029e1054ce24c6a01083c099a89c8c71ed382ef7fbb8cddd spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def kdf::/hash::HMAC_SHA256_MSG_MAX const code=sha256:25dd369c87bfedffeb69dcf550c86c16bf634efe4001ebb3372e347c8011301e spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def kdf::/hash::PBKDF2_SHA256_SALT_MAX const code=sha256:2905b36dd9a3ef39fa1d8df629c66bd25cf785fae4e80f4fea5e1b63542e2a3a spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def kdf::/hash::SHA256_MSG_MAX const code=sha256:d87e192ddc7314a55ba8a95143a4bcda27ad63b42b5320bcfc0059734fdf3005 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def kdf::/hash::cat3 fun code=sha256:5336d58d7831c27628134b535c80b367068c991a0ad11ad28703af277a672f53 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(&Slice<U8>, &Slice<U8>, &Slice<U8>): Bytes
+  def kdf::/hash::hkdf::expandByte fun code=sha256:0003ced2485b798ce60953049bdc0bbc8ce1cffdfd62094e1a95dd1b77361ce5 spec=sha256:ec0c2182701192c5b7086877cf7ceffe9dada281486d88302ae0c085c180885a sig=(&Slice<U8>, &Slice<U8>, U16, U16): U16
+  def kdf::/hash::hkdf::hkdfCounter fun code=sha256:2376221c0223314ec4c535f638a8ad4c3adee0a876e5f0b693704aac3fc8ec4d spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U64): U8
+  def kdf::/hash::hkdf::hkdfLenOk fun code=sha256:1af1971451e46a72124cb9c27335cc651f1f01af2a6b19cc18aa94a25d228421 spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(U64, U64): Bool
+  def kdf::/hash::hkdf::specExpand fun code=sha256:c2b674e7958b20f867672e43278abeeb0fccc847fff203c567127bea1ec28217 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(&Slice<U8>, &Slice<U8>, U64): Bytes
+  def kdf::/hash::hkdf::specExpandByte fun code=sha256:769965e2c73fabb36e826162ab4a6e22f55026c9484149e4c0c36f8ffe1d121c spec=sha256:ba2d689e7bbcf4f8900fc78f4ab032cf4b6104dee7e60cd6a13a70f452a33273 sig=(&Slice<U8>, &Slice<U8>, U16, U16): U16
+  def kdf::/hash::hkdf::specExtract fun code=sha256:8d795ca5e3c5d29c1bad7de54870a77d5510635fb6f5ae20b296a14ca01bbc29 spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(&Slice<U8>, &Slice<U8>): Bytes
+  def kdf::/hash::hmacLenOk fun code=sha256:88e232e902dd017c2dc62fa689c929f1d6e012679bc36fa371d282066a4e15e5 spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(U64, U64): Bool
+  def kdf::/hash::hmacWith3 fun code=sha256:2750a9c918050cd029accefc9d73e094bc3691fb662d27e2fc61d68379777d3b spec=sha256:17bfe1c1d15d28c99baedeb9e3fed0a2134c065179ed8739ad2350bbd19562ea sig=(&mut Array<U8, 32>, &kdf::HmacKey, &Slice<U8>, &Slice<U8>, &Slice<U8>): Unit
+  def kdf::/hash::outBlocks fun code=sha256:ed70217ee879ac1b176b490ccca80dfdcab194a52aa3319a9204536211496847 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U64): U64
+  def kdf::/hash::outTake fun code=sha256:bde65ebbf0c5e598c27134ccf74c58666f359109cfb90f483328b7e76a891083 spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(U64, U64): U64
+  def kdf::/hash::sha256Finish3 fun code=sha256:458b0a7abdb593cfb87dc31d6dbef8c5f950136a7b19b90e88bfba6d29cfd8b2 spec=sha256:1b08c59532057f7cd352ab5190be5a8bcaa0b96a054c5585bbf63f7bf03cd10f sig=(&mut Array<U32, 8>, U64, &Slice<U8>, &Slice<U8>, &Slice<U8>): Unit
+  def kdf::/hash::sha2::IV256 const code=sha256:d45fbdc267b68baa4e674b5c6c40df78b20a8c12cf6be82de2a0c0b13b761278 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def kdf::/hash::sha2::K256 const code=sha256:8092a41d6b2abe50980f2c3aa582b8e0f0b52251aef6fcccb38a2b04caf6c795 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def kdf::/hash::sha2::bs0_32 fun code=sha256:cd4dc016086c5c2af7372845a2eddb955c5658610ec983a9aa7d53cf3a4783fb spec=sha256:99d09be579a648e1516f4991b336857b4fd820d2fb408aea8bab36a40d099954 sig=(U32): U32
+  def kdf::/hash::sha2::bs1_32 fun code=sha256:0d19bc21d977d180a5e28549ee1cbe8e0a4fc013e501f42f64025aadd608f4a8 spec=sha256:99d09be579a648e1516f4991b336857b4fd820d2fb408aea8bab36a40d099954 sig=(U32): U32
+  def kdf::/hash::sha2::cat3Byte fun code=sha256:c6ebc0c8b3c4158061341a4df96c6b0919cab78023ce8033b0d78885b6911261 spec=sha256:e487d4ce3431047caf54f12295541924e6a06d31ce9601be0219e3dbb9155754 sig=(&Slice<U8>, &Slice<U8>, &Slice<U8>, U64): U8
+  def kdf::/hash::sha2::ch32 fun code=sha256:774b9b26e3692772b429c637a41c93c4fd0aa50c9f12028f957a880286b679cb spec=sha256:eead0019174bd677acd9a7c1d82ad6ed36996c891a3327e4f82d4b17ff611f1b sig=(U32, U32, U32): U32
+  def kdf::/hash::sha2::finish3Word fun code=sha256:8516650c32978259cd51fa558d678b8f823ebb417f83a307c0f537ffcdc1a27c spec=sha256:541117bbade4c548a7377a460fff3b27e822018a064f89f243afd1d11f5809c5 sig=(Array<U32, 8>, U64, &Slice<U8>, &Slice<U8>, &Slice<U8>, U32): U32
+  def kdf::/hash::sha2::finishWord fun code=sha256:3c43b3f497effddbfec7b7c27d2e7a2411bf5d34a4af776646868933e63a8944 spec=sha256:d888f22f21ba3b0395ae44a9e2b658bdf5a3b936a3a952ebf2c173668998c057 sig=(Array<U32, 8>, U64, &Slice<U8>, U32): U32
+  def kdf::/hash::sha2::maj32 fun code=sha256:39c7a25b054113065ddd4bfc5377d18d242c6e3abc4fc5455053ae5f91ff8c9a spec=sha256:eead0019174bd677acd9a7c1d82ad6ed36996c891a3327e4f82d4b17ff611f1b sig=(U32, U32, U32): U32
+  def kdf::/hash::sha2::round32 fun code=sha256:0bb56db71b22a37225692218589703e6996b5ec289f9063240f1dd41edfd0da2 spec=sha256:07fb9af6ca51b5ee1f2053844cea282b9b3c0076ed9ecb0239659ae016f389de sig=(U32, U32, U32, U32, U32, U32, U32, U32, U32): (U32, U32)
+  def kdf::/hash::sha2::roundA fun code=sha256:8f55a64bf4c01ad52748a0d37432bb76a836d5b40507c517627ac84f512f3ee7 spec=sha256:ddef2c88114c958ad655d35e30e68b0635937394589a62e9f3a321e11f7af6c2 sig=(U32, U32, U32, U32, U32, U32, U32, U32, U32): U32
+  def kdf::/hash::sha2::roundE fun code=sha256:b8469ebe2e0a44595a4cf8b902c568eaaf16826440c52a089b0912160f3961c6 spec=sha256:ddef2c88114c958ad655d35e30e68b0635937394589a62e9f3a321e11f7af6c2 sig=(U32, U32, U32, U32, U32, U32, U32, U32, U32): U32
+  def kdf::/hash::sha2::schedule32 fun code=sha256:c98692091897541625480168ca6f3b608ff99c713f985a0b87f087710455d5bc spec=sha256:611aa57b603bd5a8ad1e59e78b12b5cd3f397a9616630a61d36d0307010cab24 sig=(U32, U32, U32, U32): U32
+  def kdf::/hash::sha2::secretByte fun code=sha256:4dcbc0e4287fc197c9d1a5eb096af5588c3ad35af859b4ac725c5c214ce96460 spec=sha256:0d037ee14d7449a2ecb422457bb08b8d285b0bf99e210e47c591143519eaebdb sig=(&Slice<U8>, U32): U8
+  def kdf::/hash::sha2::sha256BitLen fun code=sha256:54b91b5d71d639e1bab97029e84b64953110604e62d2f275ee050433e1a9d9b2 spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(U64, U64): U64
+  def kdf::/hash::sha2::sha256PadBlocks fun code=sha256:7d60378066e176bf959537e873533c311fb55cde79ce31ae2e3a3417b135ec85 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U64): U64
+  def kdf::/hash::sha2::sha256PadFinish fun code=sha256:523154379065058a6045ac457043aac90b594e1850ba5aec0573e05ea2c7f4bd spec=sha256:d9c028d65858213f103f059dfadfdbecb2c83cfc69361760263c7f06f468729b sig=(&mut Array<U32, 8>, &mut Array<U8, 128>, U64, U64): Unit
+  def kdf::/hash::sha2::specBs0_32 fun code=sha256:77c237a7564f486d35f24fe7c54a3833691fa5daa8a9377c90f4dc8ebed1aa1d spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def kdf::/hash::sha2::specBs1_32 fun code=sha256:3c07c51e8588fabf42f1f6f85463802b8485cc0183dfba7d1116ab664caf46c3 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def kdf::/hash::sha2::specCh32 fun code=sha256:58c045704f0e41c567946320b76b92328aa0f019bff72d7fdc2ff8a6f5fd67ec spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(U32, U32, U32): U32
+  def kdf::/hash::sha2::specCompress256 fun code=sha256:b1fdc27258d23a639f9c567b36a85e7232aa481071f7a87f13ea6dea9f2db30d spec=sha256:1ba46e0f0f8ea7a49eb50decd6068bccfed1f9390e50bab886f74fafd8167830 sig=(&mut Array<U32, 8>, &Array<U8, 64>): Unit
+  def kdf::/hash::sha2::specFinish fun code=sha256:67606f4d599f5af1f0bf10d469e8b3b151fb936a40549166ee3f5da34f61e5cf spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(&mut Array<U32, 8>, U64, &Slice<U8>): Unit
+  def kdf::/hash::sha2::specFinishWord fun code=sha256:67f0ff8e3d732ff1e281e5d23626c424c2ad3fe7237f48d6d5f5b35d021c6975 spec=sha256:ba2d689e7bbcf4f8900fc78f4ab032cf4b6104dee7e60cd6a13a70f452a33273 sig=(Array<U32, 8>, U64, &Slice<U8>, U32): U32
+  def kdf::/hash::sha2::specMaj32 fun code=sha256:91f16dd70c0eb6b0640a717646686baacb3e5564a5396c15365e04fcf3ea6b2a spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(U32, U32, U32): U32
+  def kdf::/hash::sha2::specPad fun code=sha256:c74632959fe24edae771bd081bc48f575704364a5b5f20e1276de14163f5c51a spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(U64, &Slice<U8>): Bytes
+  def kdf::/hash::sha2::specSchedule32 fun code=sha256:321c101fd2ac4c93e8bd3b255c00e3c7c1da0f37c0ba766c07bedd918a16953e spec=sha256:ba2d689e7bbcf4f8900fc78f4ab032cf4b6104dee7e60cd6a13a70f452a33273 sig=(U32, U32, U32, U32): U32
+  def kdf::/hash::sha2::specSha256Byte fun code=sha256:c82e278f67d140f7c5324398073fb7a769fa25c83270f8f8f16c70951ae9cda1 spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(&Slice<U8>, U32): U8
+  def kdf::/hash::sha2::specSs0_32 fun code=sha256:025169346e068a4ddd074b835fa025b590c0879647557ed6abd7fe9791c9be6e spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def kdf::/hash::sha2::specSs1_32 fun code=sha256:261ce0448dcf0e101e2c8727c905c36a0c3385b05231599339e22bd018bf7d9c spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def kdf::/hash::sha2::specT1_32 fun code=sha256:3ebf7f8d4e5b9c7a7df13df55750a8262720c80fc1c3e1e49cfc24479dc26358 spec=sha256:3cac3bf629b824e4a854010f97bcef2dc967db03365ee24b3dde6995536a8b1f sig=(U32, U32, U32, U32, U32): U32
+  def kdf::/hash::sha2::specT2_32 fun code=sha256:3cf7e3add4ce7a12b4ab095bdbf01c480ef1dc6b478b748a6aa4711332252ebc spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(U32, U32, U32): U32
+  def kdf::/hash::sha2::ss0_32 fun code=sha256:46b9406d019fe6e3d720398db63a54f7ce55e4f913d0731b91812728ddc43e2d spec=sha256:99d09be579a648e1516f4991b336857b4fd820d2fb408aea8bab36a40d099954 sig=(U32): U32
+  def kdf::/hash::sha2::ss1_32 fun code=sha256:817e664c8a8d381d229236889bc1ad633e68d687a8bd7849290b08993712ab19 spec=sha256:99d09be579a648e1516f4991b336857b4fd820d2fb408aea8bab36a40d099954 sig=(U32): U32
+  def kdf::/hash::sha2::t1_32 fun code=sha256:68a21dda824b6b965ccb1641b5f7e9c13eac3c2b73a2dd9347e983f5356dae75 spec=sha256:61ae88713e252abdcc273a3fafd47e7903eb11fd9e55723ae9128eadd443f743 sig=(U32, U32, U32, U32, U32): U32
+  def kdf::/hash::sha2::t2_32 fun code=sha256:ed428648b9ab138359863e3b47f7878ac3ee3c3a41a5d721578106a9dac68fbd spec=sha256:eead0019174bd677acd9a7c1d82ad6ed36996c891a3327e4f82d4b17ff611f1b sig=(U32, U32, U32): U32
+  def kdf::/hash::specHmac fun code=sha256:7a3ec1670dca7c11622246aed7b74003b68dc9738f1b19a5be226abe7b015aea spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(&Slice<U8>, &Slice<U8>): Bytes
+  def kdf::/hash::specSha256 fun code=sha256:7595be4709de65b1764dbdc162240e7fc0ebd9e1142b8d9d11a30833b340b844 spec=sha256:266df03faa77bd8cb658904a5745f74b63491ff1598e5c510901deeb879301f8 sig=(&Slice<U8>): Bytes
+  def kdf::HKDF_SHA256_LEN_MAX const code=sha256:6b5084ad8901426cbcc5baa941e449608bfffe54e47dfb6a6a1771e5bc2be883 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def kdf::HmacKey data code=sha256:c05f7acfae27383cca3b6876a3bd33d9bf838aba602dd731c3b85cd9c027d364 spec=sha256:55dedd5a7ee99b9af51c938a2d4b1a2cd1ba25ef37dda2f810c8f6105de1ee4c
+  def kdf::PBKDF2_SHA256_LEN_MAX const code=sha256:3932772eb4c6ecc3c9f3de67fed17b28587659f5289a3f584cec213a19a40318 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def kdf::hkdfExpand fun code=sha256:32af789ad5c2e4b8333405b8cfa0daf32e547181954613008f16955af196572b spec=sha256:667c13d7a401638b19d633f78837eaa6bac89e54095ff24f16ef1d22d32d8e74 sig=(&mut Slice<U8>, &Slice<U8>, &Slice<U8>): Bool
+  def kdf::hkdfExpandWith fun code=sha256:1638508e456a5273af8d590e0c243ec2ca9ca2ce54ef519971b1f7b5c210fb71 spec=sha256:82b5d7a7f98061b53bd38e98208c15eec1fe947d28e7c8d44de6d8192d333bdc sig=(&mut Slice<U8>, &kdf::HmacKey, &Slice<U8>): Bool
+  def kdf::hmac fun code=sha256:7db4bc04f2e3c89dc1135518575c4d47b0cf20fbb7904eb15c61866d15ade499 spec=sha256:667c13d7a401638b19d633f78837eaa6bac89e54095ff24f16ef1d22d32d8e74 sig=(&mut Array<U8, 32>, &Slice<U8>, &Slice<U8>): Unit
+  def kdf::hmac::hmac3Byte fun code=sha256:b69e1c2afa565b1f94b7eda7f08d592cb0f98880d47c0c0646c0a7f6b1e6d04b spec=sha256:4435a589834ab1bf67098bc72a0197d3e99d24f315e2e52c569ba26b7e401837 sig=(&Slice<U8>, &Slice<U8>, &Slice<U8>, &Slice<U8>, U32): U8
+  def kdf::hmac::hmacByte fun code=sha256:b4313377d24c44d7e390cc408653217ebb8feeb7a14f6f9764be1f378b79e733 spec=sha256:dc065d5af3ac4d5867a554b1f3c3163b2dcbcdd2af21c3a89216530c2117d35d sig=(&Slice<U8>, &Slice<U8>, U32): U8
+  def kdf::hmac::specHmacByte fun code=sha256:1c5ac04602bb5b7b443ab4a74ba6ed5386c20ad71ff2e5bed4a5c9fc509cd8c4 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(&Slice<U8>, &Slice<U8>, U32): U8
+  def kdf::hmac::specPattern fun code=sha256:57f25a6dae38532bff5d043f1de8f4f13d0174fe33234d6d4133d7dc00ba4d68 spec=sha256:ba2d689e7bbcf4f8900fc78f4ab032cf4b6104dee7e60cd6a13a70f452a33273 sig=(U64, U64, U64, U64): Bytes
+  def kdf::hmac::tagEq32 fun code=sha256:1fbaa10ed1674a5e2327416da97391ba6af412af59704c06d0a168ffc313b2d8 spec=sha256:3ef5c9f2f9ab771a6a30fb9b538337820e0116033a13e84d772c1b19e85aa640 sig=(&Array<U8, 32>, &Array<U8, 32>): Bool
+  def kdf::hmac::verifyFlip fun code=sha256:0d9bb1f6e9dc4e2c71e47f1c85d2f58995d69ab3f62b4d9ee5c154da190cbac9 spec=sha256:6f670533fe86d5cbd05d5427529db47cf48f05451d35392c7c6edfec62809c97 sig=(Bytes, Bytes, U8, U8): Bool
+  def kdf::hmacKey fun code=sha256:b22a6ec03fa6a7c7c6db99b43c26da4af8e38fc2b3515352a49dfdecb3fa6fb3 spec=sha256:8d8d90312437e8fdcbfd8ad4a3393efe9bb9cd2dde923e931e2b29d4cfffe7c4 sig=(&Slice<U8>): kdf::HmacKey
+  def kdf::hmacVerify fun code=sha256:aa8ff395359e77fbb537f724494b3f3524013950bc3242ff8018558dc6574567 spec=sha256:3c5a4bda859c327a8dc00b9fb904db4647d37a453c191f568bbba653827c2818 sig=(&Slice<U8>, &Slice<U8>, &Array<U8, 32>): Bool
+  def kdf::hmacWith fun code=sha256:1dd4763d7cabecb0f6bca38d095b930a8fddaf386bd1bec55d4aef0b6fa531e2 spec=sha256:8e0cfa4ac38a649be068724b8138bb4e3e3d0647f61c4989a192f45ea08bec3c sig=(&mut Array<U8, 32>, &kdf::HmacKey, &Slice<U8>): Unit
+  def kdf::pbkdf2::pbkdf2Index fun code=sha256:8bdef0902416b9289157993e2cc7c8802be6ecd3806e049f22bdb1f250b250ee spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U64): U32
+  def kdf::pbkdf2::pbkdf2LenOk fun code=sha256:11b7eec45aff5070d7d65a2229641205f7e62cd7172c751bbd0b3e3b157a5c91 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(U64, U64, U32): Bool
+  def kdf::pbkdf2With fun code=sha256:2e83f468e7266aa6d7fe7c2bdcfc074318bd9f643bfe1b7827f71e9bb39f33e9 spec=sha256:b32709d3e7af4d3c47e4893456ab1553f74f56e574985b7412daeb474bfa8aa3 sig=(&mut Slice<U8>, &kdf::HmacKey, &Slice<U8>, U32): Bool
+  def kdf::sha256Compress fun code=sha256:de908e038d2fed0c5689ea6e399cd38f3109962011537f593624ad0ea54ebf92 spec=sha256:2778da930657a2a98ec3fa41d7a53e09bde1d046cc8c64cf56100425519e3eda sig=(&mut Array<U32, 8>, &Array<U8, 64>): Unit
+  def kdf::sha256Digest fun code=sha256:9913eb1a5721a46d30c340f0683035834e68556638b24ce4cd0154f6a75048b7 spec=sha256:4fb930abd56bdce775d33ce3b1409786d8efd21f0c1a22933425195b59bec490 sig=(&mut Array<U8, 32>, &Array<U32, 8>): Unit
+  def kdf::sha256Finish fun code=sha256:c47b88862bb0ce3c41553536a7c48f480374b9519dbb1c609ce53241a150a2d5 spec=sha256:8e0cfa4ac38a649be068724b8138bb4e3e3d0647f61c4989a192f45ea08bec3c sig=(&mut Array<U32, 8>, U64, &Slice<U8>): Unit
+  def kdf::sha256Init fun code=sha256:df8ef6d83d98d3edd37d1ea05160c02aacaec6ff637f37f1ccd573c7677ad63e spec=sha256:4d28bd4b80e382c75a41d62a59977dda2af5bd3efef29c93ddf29b44e2168af7 sig=(): Array<U32, 8>
+  def kdf::sha256Secret fun code=sha256:4afa5229e91cf22477284f5ef1473f3312829892f875ff7fceda44572d245db6 spec=sha256:4fb930abd56bdce775d33ce3b1409786d8efd21f0c1a22933425195b59bec490 sig=(&mut Array<U8, 32>, &Slice<U8>): Unit
+  intrinsic rotr
+  law kdf::/hash::hkdf::hkdfCounter_fits claimed private law hkdfCounter_fits(len: U64, infoLen: U64, b: U64): !hkdfLenOk(len, infoLen) || b >= outBlocks(len) || hkdfCounter(b).toU64() == b + 1
+  law kdf::/hash::hkdf::hkdfExpand_prefix tested private law hkdfExpand_prefix(prk: Bytes, info: Bytes, a: U16, b: U16, j: U16): a > b ||
+  law kdf::/hash::hkdf::hkdfExpand_spec tested private law hkdfExpand_spec(prk: Bytes, info: Bytes, len: U16, j: U16): len.toU64() >
+  law kdf::/hash::hkdf::hkdfLenOk_blocks claimed private law hkdfLenOk_blocks(len: U64, infoLen: U64): !hkdfLenOk(len, infoLen) || outBlocks(len) <= 255
+  law kdf::/hash::hkdf::hkdfLenOk_msg claimed private law hkdfLenOk_msg(len: U64, infoLen: U64): !hkdfLenOk(len, infoLen) || hmacLenOk(0, 33 + infoLen)
+  law kdf::/hash::hkdf::specHkdf_rfc tested private law specHkdf_rfc(): specExtract(x"000102030405060708090a0b0c",
+  law kdf::/hash::sha2::bs0_32_spec claimed private law bs0_32_spec(x: U32): bs0_32(x) == specBs0_32(x)
+  law kdf::/hash::sha2::bs1_32_spec claimed private law bs1_32_spec(x: U32): bs1_32(x) == specBs1_32(x)
+  law kdf::/hash::sha2::ch32_spec claimed private law ch32_spec(x: U32, y: U32, z: U32): ch32(x, y, z) == specCh32(x, y, z)
+  law kdf::/hash::sha2::maj32_spec claimed private law maj32_spec(x: U32, y: U32, z: U32): maj32(x, y, z) == specMaj32(x, y, z)
+  law kdf::/hash::sha2::round32_spec claimed private law round32_spec(a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, h: U32, kw: U32): (roundE(a, b, c, d, e, f, g, h, kw) == d +% specT1_32(e, f, g, h, kw)) & (roundA(a, b, c, d, e, f, g, h, kw) == specT1_32(e, f, g, h, kw) +% specT2_32(a, b, c))
+  law kdf::/hash::sha2::schedule32_spec claimed private law schedule32_spec(w2: U32, w7: U32, w15: U32, w16: U32): schedule32(w2, w7, w15, w16) == specSchedule32(w2, w7, w15, w16)
+  law kdf::/hash::sha2::sha256BitLen_exact claimed private law sha256BitLen_exact(prefix: U64, n: U64): prefix > SHA256_MSG_MAX || n > SHA256_MSG_MAX - prefix || sha256BitLen(prefix, n).toU128() == (prefix.toU128() + n.toU128()) * 8u128
+  law kdf::/hash::sha2::sha256Finish3_buf claimed private law sha256Finish3_buf(st: Array<U32, 8>, pb: U32, buf: Array<U8, 256>, na: U64, nb: U64, nc: U64, i: U32): na > 256 || nb > 256 - na || nc > 256 - na - nb || finish3Word(st, 64 * pb.toU64(), buf.sub(0, na), buf.sub(na, nb), buf.sub(na + nb, nc), i) == finishWord(st, 64 * pb.toU64(), cat3(buf.sub(0, na), buf.sub(na, nb), buf.sub(na + nb, nc)), i)
+  law kdf::/hash::sha2::sha256Finish3_spec tested private law sha256Finish3_spec(st: Array<U32, 8>, pb: U32, a: Bytes, b: Bytes, c: Bytes,
+  law kdf::/hash::sha2::sha256Finish_buf claimed private law sha256Finish_buf(st: Array<U32, 8>, pb: U32, buf: Array<U8, 256>, n: U64, i: U32): n > 256 || finishWord(st, 64 * pb.toU64(), buf.sub(0, n), i) == specFinishWord(st, 64 * pb.toU64(), buf.sub(0, n), i)
+  law kdf::/hash::sha2::sha256Finish_spec tested private law sha256Finish_spec(st: Array<U32, 8>, pb: U32, msg: Bytes, i: U32):
+  law kdf::/hash::sha2::sha256PadBlocks_fits claimed private law sha256PadBlocks_fits(rest: U64): rest >= 64 || (rest + 9 <= 64 * sha256PadBlocks(rest) && 64 * sha256PadBlocks(rest) < rest + 9 + 64)
+  law kdf::/hash::sha2::sha256PadBlocks_total claimed private law sha256PadBlocks_total(n: U64): n > SHA256_MSG_MAX || n / 64 + sha256PadBlocks(n % 64) == (n + 72) / 64
+  law kdf::/hash::sha2::sha256Secret_buf claimed private law sha256Secret_buf(buf: Array<U8, 256>, n: U64, i: U32): n > 256 || secretByte(buf.sub(0, n), i) == specSha256Byte(buf.sub(0, n), i)
+  law kdf::/hash::sha2::sha256Secret_spec tested private law sha256Secret_spec(msg: Bytes, i: U32): msg.len > SHA256_MSG_MAX ||
+  law kdf::/hash::sha2::specSha256_fips tested private law specSha256_fips(): specSha256(b"abc") ==
+  law kdf::/hash::sha2::ss0_32_spec claimed private law ss0_32_spec(x: U32): ss0_32(x) == specSs0_32(x)
+  law kdf::/hash::sha2::ss1_32_spec claimed private law ss1_32_spec(x: U32): ss1_32(x) == specSs1_32(x)
+  law kdf::/hash::sha2::t1_32_spec claimed private law t1_32_spec(e: U32, f: U32, g: U32, h: U32, kw: U32): t1_32(e, f, g, h, kw) == specT1_32(e, f, g, h, kw)
+  law kdf::/hash::sha2::t2_32_spec claimed private law t2_32_spec(a: U32, b: U32, c: U32): t2_32(a, b, c) == specT2_32(a, b, c)
+  law kdf::hmac::hmacLenOk_bitlen claimed private law hmacLenOk_bitlen(keyLen: U64, n: U64): !hmacLenOk(keyLen, n) || ((64u64 + n) *% 8).toU128() == (64u128 + n.toU128()) * 8u128
+  law kdf::hmac::hmacVerify_spec tested private law hmacVerify_spec(key: Bytes, msg: Bytes, j: U8, d: U8):
+  law kdf::hmac::hmacWith3_spec tested private law hmacWith3_spec(key: Bytes, a: Bytes, b: Bytes, c: Bytes, i: U32):
+  law kdf::hmac::hmac_spec tested private law hmac_spec(key: Bytes, msg: Bytes, i: U32): !hmacLenOk(key.len, msg.len) ||
+  law kdf::hmac::outBlocks_exact claimed private law outBlocks_exact(len: U64): len > 0xffffffffffffffe0u64 || (32u128 * outBlocks(len).toU128() >= len.toU128() && 32u128 * outBlocks(len).toU128() < len.toU128() + 32u128)
+  law kdf::hmac::outTake_covers claimed private law outTake_covers(len: U64, b: U64): len > 0xffffffffffffffe0u64 || b >= outBlocks(len) || (outTake(len, b) >= 1 && outTake(len, b) <= 32 && 32 * b + outTake(len, b) <= len && (b + 1 < outBlocks(len) || 32 * b + outTake(len, b) == len))
+  law kdf::hmac::specHmac_rfc tested private law specHmac_rfc(): specHmac(x"4a656665", b"what do ya want for nothing?") ==
+  law kdf::pbkdf2::pbkdf2Index_fits claimed private law pbkdf2Index_fits(len: U64, saltLen: U64, count: U32, b: U64): !pbkdf2LenOk(len, saltLen, count) || b >= outBlocks(len) || pbkdf2Index(b).toU64() == b + 1
+  law kdf::pbkdf2::pbkdf2LenOk_msg claimed private law pbkdf2LenOk_msg(len: U64, saltLen: U64, count: U32): !pbkdf2LenOk(len, saltLen, count) || hmacLenOk(0, saltLen + 4)
+  requires kdf::/hash::sha2::sha256PadFinish#1 rest < 64
+dep sasl
+  def sasl::B64_BAD const code=sha256:520d23be513e56329fff018562dd0d42136a1c3bf0ba1bd51535d0abefb8c62d spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_ARG const code=sha256:ee48bad5d4fe343d8c83c8fa1bdeefb471ba5475dc12230b685648d76464eb08 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_DOWNGRADE const code=sha256:955518987cb75225846e9b6625e41894a28102cdc6b4fd723b0776f4aff078a0 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_ENTROPY const code=sha256:797d380d9e5347395f0a044a629e2b1f5f183823fe6657c34c806a14a91d3f38 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_EXTENSION const code=sha256:999744ffc305b98d6e694eab594bb969cca5313654f2361d1e4889dad32fecd4 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_ITERATIONS const code=sha256:cf6002d79709e96fa44a8ae5cf63801a0d3b1962b475bc7f0d6691abc14ad356 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_ITER_RANGE const code=sha256:a6f74bc156146e995dac43a42a519e4757a9de7d30a8932dbfa9d927bfec1e6e spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_MALFORMED const code=sha256:d6bbcc558a1082209d32a9fdbcb843469136555d90c5c963488b28793348287f spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_NONCE const code=sha256:d04867e8907ed5897434fdb8c049587f509beed7f0b8996b158d77c7918bf4d9 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_PREP_NON_ASCII const code=sha256:091031eac4ed124d3459c2a7ad4e074102c01f8c9150ad813a97e2a372dfd51c spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_PREP_PROHIBITED const code=sha256:f2c60daaa6f164447d21211dc783590a87758ff1eb9e1128a4e06b24c0f45c59 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_SALT const code=sha256:ddac2cc21c3cc0b8e39ff81e9992f63db477c562895df41b7a191978f34ffa78 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_SERVER const code=sha256:adb8e48d1094ed0fb53dcb1732a33f83760ef88f19fb9cc6735dc9fb143518a7 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_SIGNATURE const code=sha256:ba30260209b068b99a8260a58461ea779e4be27d6745fa6c7cfb6f43c312891e spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_SPACE const code=sha256:c52ee39d9ef3eae3d3a83b24898de884c3e14e35375bca633cc88eb87331058a spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_STATE const code=sha256:6b511ec946fa635b3a7fe11546f3b196822d8003ad1c1a904ec11e7861094811 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::E_VALUE_DOWNGRADE const code=sha256:56416c5fc7a94f7a80bc9938eb3ef18d60a5cbcd98acd4f4e105d1feef6cecb4 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ITER_BAD const code=sha256:40144e999a432d64ad4a2bd07a8bbc0b975715393396aac3fa58cd58d8ee1cdc spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::KS_BYTES const code=sha256:47642b0d79d95ec8a1f173f3dab64a7c4d1072c72ab96cf9e0c061cbe253d705 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::KS_PASSWORD const code=sha256:445db949fdd7ffab631864109db23d52386ce74eae69f03a08c9c68b2fbecf8a spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::KS_SERVER_KEY const code=sha256:8d1146fd1f0aed2c5f327856c6c443c8da4e561acabbfa100017bde7d65c0553 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::PB_AUTH const code=sha256:47642b0d79d95ec8a1f173f3dab64a7c4d1072c72ab96cf9e0c061cbe253d705 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::PB_AUTH_MAX const code=sha256:10eaf02e5caf15191ef82b3daf2eb4b81f2257d4ad5475d031a759caf7563a1d spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::PB_BYTES const code=sha256:840d16245e97f1a32c8f17c861aa7e5f005901fbbdec476ad38a5ed7b29b1444 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::PB_CBIND const code=sha256:445db949fdd7ffab631864109db23d52386ce74eae69f03a08c9c68b2fbecf8a spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::PH_DONE const code=sha256:5bcc4fe3567b9fdd3cd1894d8f9e7f8d744b7cd2607247e7324e1886e0ffce59 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::PH_FAILED const code=sha256:cc7c5992d04111bb7b0db652591722ca3a571717fae32a26adc8722add453322 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::PH_FINAL const code=sha256:f368c4369c76a833c3cf8201cb4f6f6a542faf3acf23c1a965844473f8d6857c spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::PH_FIRST const code=sha256:b0cd2d59c9bb5e8f138eb7250393e3b682500cb6c15fb1bedf9d993f077c5da1 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::PH_READY const code=sha256:817241bed208e19337333f2a7e04e750490d3db84ebcfc88ca7c2c85673de39b spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SASLPREP_QUERY const code=sha256:817241bed208e19337333f2a7e04e750490d3db84ebcfc88ca7c2c85673de39b spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SASL_ERR const code=sha256:113d110fd5251145261d53d9560c4c4b1695169479b9f549f20a97a9d0be7535 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_CB_DATA_MAX const code=sha256:8d1146fd1f0aed2c5f327856c6c443c8da4e561acabbfa100017bde7d65c0553 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_CB_NAME_MAX const code=sha256:8890c28bf2a53392962ebe5397e3866f391132bc0b7bad1f74f63395b6d990ae spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_ENTROPY_MAX const code=sha256:8d1146fd1f0aed2c5f327856c6c443c8da4e561acabbfa100017bde7d65c0553 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_ENTROPY_MIN const code=sha256:de4ea81e55cfe49c41e20aa6cb066371626a62183382e94f0895e74cd3bd1e45 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_GS2_N const code=sha256:445db949fdd7ffab631864109db23d52386ce74eae69f03a08c9c68b2fbecf8a spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_GS2_P const code=sha256:b0cd2d59c9bb5e8f138eb7250393e3b682500cb6c15fb1bedf9d993f077c5da1 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_GS2_Y const code=sha256:817241bed208e19337333f2a7e04e750490d3db84ebcfc88ca7c2c85673de39b spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_ITER_LIMIT const code=sha256:76fd6739360b1d6e56fb532b6f0b6590e1c449e3f0691cdb66fc2b6c5ed6229c spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_ITER_MAX const code=sha256:4b2d270c8930a5427d0af1aab4eb3a6e8a720b9a88ed7aaf08e7fcdbf6f52e70 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_ITER_MIN const code=sha256:817241bed208e19337333f2a7e04e750490d3db84ebcfc88ca7c2c85673de39b spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_MECH const code=sha256:e5ea8bde801a48216a5007eed0845929685f2184fa4687ec3abcf5e051828d67 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_MECH_PLUS const code=sha256:6bcb895649abff5bbdf10819a94739beb0c25feb6018c9c174e69eb8cebfc584 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_NONCE_MAX const code=sha256:a5533f94dc4b1225b2226ec24958b1a4969578789e712a207e041d4074eb5dfa spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_OUT_MAX const code=sha256:552b268f82cd609e07879915f712dfddb4eaa6229945bbe4ef5c10a34c5ae526 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_PASSWORD_MAX const code=sha256:d87e192ddc7314a55ba8a95143a4bcda27ad63b42b5320bcfc0059734fdf3005 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_RAW_PASSWORD const code=sha256:5bcc4fe3567b9fdd3cd1894d8f9e7f8d744b7cd2607247e7324e1886e0ffce59 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_SALT_MAX const code=sha256:a5533f94dc4b1225b2226ec24958b1a4969578789e712a207e041d4074eb5dfa spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_SALT_TEXT_MAX const code=sha256:13b7b5ffab1aec194edb86ba2951309f6465184fc5c49406dbc74aea4273cfd7 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_SERVER_FINAL_MAX const code=sha256:794e99a25948c9737b95b58b14e2d276c3c69503b15c0874569490d540da08ae spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_SERVER_FIRST_MAX const code=sha256:73b622b11c3b51a1a8342116c266ec90d20c50976ea6dc2ac344eda4e754de37 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SCRAM_USER_MAX const code=sha256:cab0c7c5c3246380a934bae1f8a87c1e65c9024a45be465d42aa1a2debe6030f spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SF_ITER const code=sha256:cc7c5992d04111bb7b0db652591722ca3a571717fae32a26adc8722add453322 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SF_NONCE_AT const code=sha256:445db949fdd7ffab631864109db23d52386ce74eae69f03a08c9c68b2fbecf8a spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SF_NONCE_LEN const code=sha256:817241bed208e19337333f2a7e04e750490d3db84ebcfc88ca7c2c85673de39b spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SF_SALT_AT const code=sha256:b0cd2d59c9bb5e8f138eb7250393e3b682500cb6c15fb1bedf9d993f077c5da1 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SF_SALT_BYTES const code=sha256:5bcc4fe3567b9fdd3cd1894d8f9e7f8d744b7cd2607247e7324e1886e0ffce59 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::SF_SALT_LEN const code=sha256:f368c4369c76a833c3cf8201cb4f6f6a542faf3acf23c1a965844473f8d6857c spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::STEP_SERVER_FINAL const code=sha256:f368c4369c76a833c3cf8201cb4f6f6a542faf3acf23c1a965844473f8d6857c spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::STEP_SERVER_FIRST const code=sha256:b0cd2d59c9bb5e8f138eb7250393e3b682500cb6c15fb1bedf9d993f077c5da1 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::STEP_START const code=sha256:817241bed208e19337333f2a7e04e750490d3db84ebcfc88ca7c2c85673de39b spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_AUTH_LEN const code=sha256:973f7823e90747d47930b9fbf9360471eb943149272ee38a1d749b7625136fe5 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_BARE_LEN const code=sha256:6e4781b5c7ddb169396022eeea244f0ac5da6c98bae62dbf1537a7015b567858 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_CBIND_LEN const code=sha256:3252db4da867d1e487aeae12b3adf738cdaa45ef4d109decc8835313749d2269 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_ERR const code=sha256:b0cd2d59c9bb5e8f138eb7250393e3b682500cb6c15fb1bedf9d993f077c5da1 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_FLAGS const code=sha256:f368c4369c76a833c3cf8201cb4f6f6a542faf3acf23c1a965844473f8d6857c spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_GS2 const code=sha256:f938b1162cdbc318e7932f07499a82221920e34e74d2a8ccbb3acae91960326a spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_GS2_LEN const code=sha256:ef595821db3ceaf48b6036e3416a8ba6bc0af44adc746c3410420f40b366a709 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_ITER const code=sha256:0eda86cb1ddbc2c582892b6e2f5838e5e3f404771766c713139e77a145adf292 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_ITER_MAX const code=sha256:cc7c5992d04111bb7b0db652591722ca3a571717fae32a26adc8722add453322 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_ITER_MIN const code=sha256:5bcc4fe3567b9fdd3cd1894d8f9e7f8d744b7cd2607247e7324e1886e0ffce59 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_MAGIC const code=sha256:445db949fdd7ffab631864109db23d52386ce74eae69f03a08c9c68b2fbecf8a spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_MAGIC_V const code=sha256:7653572f6241a1f25686a8df91fa5ff04c15d4c1844c3d81e18dd50e422ee7c5 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_NONCE_AT const code=sha256:17dded149eb1e3d60a45f372ce5ef66968b530537e9d22b4d72b066c888c2b91 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_NONCE_LEN const code=sha256:c383b748c44fca86a31742d259ad34db315b093f41111c977d228d5d9af589d2 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_PHASE const code=sha256:817241bed208e19337333f2a7e04e750490d3db84ebcfc88ca7c2c85673de39b spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_SALT_LEN const code=sha256:a537d948fd3433a563100f4344e128db6eb63f21a2e67fea49b25794c7f4f700 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::ST_WORDS const code=sha256:8890c28bf2a53392962ebe5397e3866f391132bc0b7bad1f74f63395b6d990ae spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::alpha fun code=sha256:a8b3cff2c09a2fea6484fdc56983faafa7b0d4265ecc77ed811dc8ac241a4246 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U8): Bool
+  def sasl::authLen fun code=sha256:615c5e2e047ef18c2febd8dcf9c59b0f13d4940a769ffa0c66714dce5e0175ff spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(U64, U64, U64): U64
+  def sasl::b64::b64Get fun code=sha256:362d1829c0c203f524804b6f33fe1284f55b592a27f6dc1e187d1c188a92c58b spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(&Slice<U8>, U64): U32
+  def sasl::b64::b64Group fun code=sha256:760859502c99cb40663d45b6ef1e6c417e84c583d95eaf95398583ea9234c220 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(&Slice<U8>, U64, Bool): U32
+  def sasl::b64::b64GroupLen fun code=sha256:2907a68f39d2dd2d8433898bc85f51ba36a807532989868a99d1db7930f0a2d2 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(&Slice<U8>, U64, Bool): U64
+  def sasl::b64::b64Put fun code=sha256:93f7b193273d58f1f7d17b41094e6a31f38f17bb5e20871f1246ceb1aa52b9d9 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(&mut Slice<U8>, U64, U32): Unit
+  def sasl::b64Dec fun code=sha256:0797b25815e2e6ac61aee624fb3f4a6cdb87a2df2f02e7a205663e4ff441ec67 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U8): U8
+  def sasl::b64Dec4 fun code=sha256:50b09e7de7a24c7657a5429d4487e23e1e5ef4b3613b3f1bda1b5e669fff496c spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def sasl::b64DecA fun code=sha256:dfe43903dec853f6ab29a118bdfbfd6f00207024cbda69fb88c953e655e46c78 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def sasl::b64DecPad1 fun code=sha256:6c4fffbe8c233065ab19d2d9d60d785165217aa6c5e9a87415fdae9d3e322d76 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def sasl::b64DecPad2 fun code=sha256:159b10507d2fe98a6a8d5d34ed0aac5719aba190d1c56c9f4a54c35f12370a90 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def sasl::b64Decode fun code=sha256:4e2379e388d85eea787bb14efab37a681f55fe1388a62b31de7a68e8b9909875 spec=sha256:ba2d689e7bbcf4f8900fc78f4ab032cf4b6104dee7e60cd6a13a70f452a33273 sig=(&mut Slice<U8>, &Slice<U8>, U64, U64): U64
+  def sasl::b64Enc fun code=sha256:dbb53dc7307b56bf8a5ff60c0098bd54ec86c3bb9c15d0d1c04c480d8f413b43 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U8): U8
+  def sasl::b64Enc3 fun code=sha256:ee4fa28b222613aacbaee7edbc124d7b060a5b7155db467238c0aeaf5cfef388 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def sasl::b64EncA fun code=sha256:81e36f753eb8cb32def8b35bf380111a60e92c6ac7e7a318a5c05fa01b0be386 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def sasl::b64EncPad1 fun code=sha256:f6e2bb09440b6c0a93e2c989ec349223ffcc9f6224fef3fcc404c65372a6ee7a spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def sasl::b64EncPad2 fun code=sha256:186e64e0f592c902e415966009c1809d0f77d90b31a1a9dda11b75df8e48ce45 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U32): U32
+  def sasl::b64Encode fun code=sha256:03875ab2afe6fb50a4dc121fcbe0ef3009afbc047d1e0d1e1ebe88ca07b0454e spec=sha256:3cac3bf629b824e4a854010f97bcef2dc967db03365ee24b3dde6995536a8b1f sig=(&mut Slice<U8>, U64, &Slice<U8>, U64, U64): U64
+  def sasl::b64EncodedLen fun code=sha256:30d88a3045fd2848756b80db32936e3bb3972b2fe561391eff8f4ac37dadb5c5 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U64): U64
+  def sasl::bytesEq fun code=sha256:4050460b6b9513067e0ffe3be42e81c69c28c7ed28f06e6bdd8ddda0e95fec9d spec=sha256:3cac3bf629b824e4a854010f97bcef2dc967db03365ee24b3dde6995536a8b1f sig=(&Slice<U8>, U64, &Slice<U8>, U64, U64): Bool
+  def sasl::cbNameChar fun code=sha256:ad7ee62a178cd54a9efa745dd6a2405a00e8cf2d4a4973fdf2720920096dd470 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U8): Bool
+  def sasl::clientFinalLen fun code=sha256:9623534180a5593a2ac500c992ab1477a7a3a624de42bdb3ff711bbe4332f731 spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(U64, U64): U64
+  def sasl::clientFirstLen fun code=sha256:6833a2fac640055493cd0c29d782712e1e6adfce40e844904554bdca690a6709 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(U64, U64, U64): U64
+  def sasl::copyIn fun code=sha256:4ec2f1314d826f30a99c841b100e7eed67b984cd8e9447f171968b30392e7f43 spec=sha256:3cac3bf629b824e4a854010f97bcef2dc967db03365ee24b3dde6995536a8b1f sig=(&mut Slice<U8>, U64, &Slice<U8>, U64, U64): Bool
+  def sasl::fail fun code=sha256:deb3d437b1b3b6dcabc9bd1c393849a11298c7db7a751b90fb5f47bb80111948 spec=sha256:3849e43c454c8f7ef56ff507d1f8d6a17f482b02b9ee2cb44ff34db803053054 sig=(&mut Array<U64, 32>, &mut Array<U8, 128>, U64): U64
+  def sasl::finalPhase fun code=sha256:69b276597ce844fa5acb89e339faaf80a24d482cf5c451f40c6606cd6c910fa5 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(U64, U64, Bool): U64
+  def sasl::finalResult fun code=sha256:3194c67bf34eb2920b599a2ac77b337e263dc9145a0ea00efc5f123d594c2bbb spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(U64, U64, Bool): U64
+  def sasl::isErr fun code=sha256:891406a24dbdd1057f3141e65239f334cb23a651704cb8db3d35f6ada59a3d44 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U64): Bool
+  def sasl::iterDigit fun code=sha256:afd7a09001be1da182d1302c4529907b2b1ba000a77dc7cffc3edda1e1ae54a3 spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(U64, U8): U64
+  def sasl::iterValue fun code=sha256:de647474920ae10827a70d00b670d0e5ba74ac1425f8e39837c2001c406315af spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(&Slice<U8>, U64, U64): U64
+  def sasl::keyLoad fun code=sha256:d3526a4b827982af6b4e0003f4402104b29243c4153c207390cff0aaed17c49a spec=sha256:1e5413d8d80ade75a917c8351d0c5f18d22ecc50c5565be449cea3e398597c35 sig=(&Array<U8, 128>, U64): kdf::HmacKey
+  def sasl::keyStore fun code=sha256:cb826569d6586d7fceb59ac35cd44c74cef0d27a98309f234dc9b1cead176c2e spec=sha256:6630891eef6618f02179dc179a16e3c0a321f12ab16ba2f70281ce151f19b31a sig=(&mut Array<U8, 128>, U64, &kdf::HmacKey): Unit
+  def sasl::laws::b64RoundTrip fun code=sha256:21abca8ae1f48e4346520e966f4c05fb5c577ae3aaae6905777666925c38b24a spec=sha256:e9de3e650766f38b379364358918a63efe5ccc6c57e8b783f67dff0b8dc6845b sig=(&Slice<U8>): Bool
+  def sasl::laws::finalOutside fun code=sha256:ed381e682952d8907fd2421491a5f14ea07a742b89c045e7c9e9d54c642af9ef spec=sha256:725304ddac1166f6583ac46ea1f3bfaa6bbf63003c2f589448223cb584cf45af sig=(U64, &Slice<U8>): Bool
+  def sasl::laws::firstOutside fun code=sha256:819143686a60928ce4ffc9af51f976f90e371cf46971ae34232ebe7a356e55e6 spec=sha256:725304ddac1166f6583ac46ea1f3bfaa6bbf63003c2f589448223cb584cf45af sig=(U64, &Slice<U8>): Bool
+  def sasl::laws::stateAt fun code=sha256:02d5a3d0cffbb38e24a2bd4e1d0129fc1879da25a9e14750e640ef22f05ab8c8 spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(&mut Array<U64, 32>, U64): Unit
+  def sasl::laws::userRoundTrip fun code=sha256:9f19737a9f9ffa90742233734c71b692d92f8bf35e68dc62690c426aa484f344 spec=sha256:266df03faa77bd8cb658904a5745f74b63491ff1598e5c510901deeb879301f8 sig=(&Slice<U8>): Bool
+  def sasl::nonceCheck fun code=sha256:f0be5b199af1a1b321b9e6b5f51456f969801802afdc94fb8e9a722f40ca54b6 spec=sha256:3aa89590b4c670fc4bf054cdbfb5548deca3e7946bcfe7167048d5213303a4b0 sig=(&Slice<U8>, U64, U64, &Slice<U8>, U64, U64): U64
+  def sasl::parseServerFinal fun code=sha256:ad379e3637f403b2df9ee9c6ca264f4eb6f52de4da1f5a971a6c7ec1fd4d006e spec=sha256:ba2d689e7bbcf4f8900fc78f4ab032cf4b6104dee7e60cd6a13a70f452a33273 sig=(&Slice<U8>, U64, &mut Array<U8, 32>, &mut Array<U64, 2>): U64
+  def sasl::parseServerFirst fun code=sha256:59ca46413cb6385eb021696f9ba38997acf1a5ba6d2453f7e2f707b416bdaf81 spec=sha256:6beeb0683e8a0b272cc9256600296b7d9edf62be3091334c876003d1e550359d sig=(&Array<U64, 32>, &Array<U8, 4224>, &Slice<U8>, &mut Array<U8, 1024>, &mut Array<U64, 8>): U64
+  def sasl::phaseNext fun code=sha256:a7625a03954dd95792edfca2fc5c3336954c44e4b0805b276785af28ff6c672b spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(U64, U64, Bool): U64
+  def sasl::prepClass fun code=sha256:25001799c55ecc7c1568b0df4beac1fdd39600fd1f59417c9ac2125fbb3a378a spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U8): U32
+  def sasl::prepClassS fun code=sha256:16042b3b4a148714b6945e041c9ce87b7329f11c28128ffda6c0b62bc303bdac spec=sha256:732537d7e04cc3b3c6283b2da6a4368a0a82a29346e825a6ab2bd89bd748c581 sig=(U8): U32
+  def sasl::prepVerdict fun code=sha256:52a41d1a9029e426316254b2e410a5cd678161913907d8ad485168b25adca9c8 spec=sha256:8a00b977b3e117a06679d58e4102df427a0e4a990f45f514b93971fe465c66c2 sig=(&Slice<U8>, U64): U64
+  def sasl::prepVerdictSpec fun code=sha256:121bdd560953f2dc50058b363ebb63a40b1fd208a17988b25ea4b6a0548004ae spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(&Slice<U8>, U64): U64
+  def sasl::printable fun code=sha256:2f6644d963b75a81a1d8b35a8833700564c8d2689c4f9179bc089a1264ad87de spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U8): Bool
+  def sasl::proofOut fun code=sha256:c08ae3b33f43b37386118fee8a21e6108372a1322be936c3fd07185ac667afaf spec=sha256:8ec93adc20c1e47267263eaa338665aa8597b561814bfa3672bc04fe428d4ec4 sig=(&mut Array<U8, 32>, &Array<U8, 32>, &Array<U8, 32>): Unit
+  def sasl::rd8 fun code=sha256:da53beedb3a759ce5377319150b37b8b2a50239a8b374d94a62f442489d7b2b8 spec=sha256:84a4586f705b253c53a0334c51814c2b2475bfaa415bb7d1f722338581d40f53 sig=(&Slice<U8>, U64): U64
+  def sasl::sasl_saslprep fun code=sha256:53e8a21f4af31aa28df76ce35cf4827343f3d715d0d33dffebb852a101f71986 spec=sha256:23803d134370da1fb6e761ef51a11479de63deb3b6c89089154d0d11d54db95e sig=(&mut Slice<U8>, &Slice<U8>, U64): U64
+  def sasl::sasl_saslprep_out_max fun code=sha256:e1b0809774764619851a30ba9c6b32b8230c8663c2df7a17542451cd86973b9a spec=sha256:633deef9cbf9fec698a73b990734831a0e94c31be593bce0506e9bcf7ca98374 sig=(U64): U64
+  def sasl::sasl_scram_error fun code=sha256:e995f99a01144da7d41bff56cb2e919a3d8f6b7b732d3a24a86ae98046088d4b spec=sha256:633deef9cbf9fec698a73b990734831a0e94c31be593bce0506e9bcf7ca98374 sig=(&Array<U64, 32>): U64
+  def sasl::sasl_scram_init fun code=sha256:6105560bbf09caedd05ae29a2c831d1e9eb7f94aa0061df3fc50180e5f7709d6 spec=sha256:f246ebfabfb2fa0cffc22acf12b97ea239011d3d5187ed6a7f275327e455bc37 sig=(&mut Array<U64, 32>, &mut Array<U8, 4224>, &mut Array<U8, 128>, U64, U64, U64): U64
+  def sasl::sasl_scram_server_final fun code=sha256:092865f93d457d0e63fbb8d6bb2afb30b625716b9bd47249757a89446627b31f spec=sha256:533f4d232957d309a22ab322d43cd68fa804ba67bb10746642e8bdae5e293daa sig=(&mut Array<U64, 32>, &mut Array<U8, 4224>, &mut Array<U8, 128>, &Slice<U8>, &mut Array<U64, 2>): U64
+  def sasl::sasl_scram_server_first fun code=sha256:99ab24ee2e03f3fb22918d4a14a43445f1e5cf0c8a373accd317cda31bc231fa spec=sha256:533f4d232957d309a22ab322d43cd68fa804ba67bb10746642e8bdae5e293daa sig=(&mut Array<U64, 32>, &mut Array<U8, 4224>, &mut Array<U8, 128>, &mut Slice<U8>, &Slice<U8>): U64
+  def sasl::sasl_scram_start fun code=sha256:6dd16d6af13461380ee1518cc0818ecb20b2bc8a718e23c2f4c16b98f85c1f8d spec=sha256:e1d252097c7161b8a97f70a9d7256ecd634f2e8b4a477d99ea45e53681d1462e sig=(&mut Array<U64, 32>, &mut Array<U8, 4224>, &mut Array<U8, 128>, &mut Slice<U8>, &Slice<U8>, &Slice<U8>, &Slice<U8>, U64, &Slice<U8>, &Slice<U8>): U64
+  def sasl::sasl_scram_state_size fun code=sha256:78b9e6b224ba835721b589e6fd7bc4d6f97c1239ceacfe3ec2d2251bd405c587 spec=sha256:633deef9cbf9fec698a73b990734831a0e94c31be593bce0506e9bcf7ca98374 sig=(&mut Array<U64, 4>): Unit
+  def sasl::sasl_scram_verified fun code=sha256:6140f081e6700e909e0e85c4733aa3192681e92148092743eb7aec5ebedc209f spec=sha256:633deef9cbf9fec698a73b990734831a0e94c31be593bce0506e9bcf7ca98374 sig=(&Array<U64, 32>): Bool
+  def sasl::sasl_scram_wipe fun code=sha256:2a223fbe84ea8ab830f7fae01bc7ba7a1af2f7c4965be21c81c727fc78d98ec1 spec=sha256:70f7ebdccd4d0df1f85c186f7628785c6cc16844adbb16d84d8d1557b8ecd348 sig=(&mut Array<U64, 32>, &mut Array<U8, 4224>, &mut Array<U8, 128>): Unit
+  def sasl::saslprepAscii fun code=sha256:abd8765e8a4e06433d6e33d7668f9f19cb7b0313b9d6d7c9498591e6f5e77b1b spec=sha256:883c9cb0be45f294e2a70f9ae2e6c4d4ed80527f03e3f05e2adaa9c280f7b25d sig=(&mut Slice<U8>, &Slice<U8>, U64): U64
+  def sasl::saslprepOutMax fun code=sha256:92cec18c28464aa7517123edcc37d23e53432fcd07d6bbadc8dc0a7ba93005e9 spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(U64): U64
+  def sasl::scram::CLIENT_KEY const code=sha256:1a752dd4c4d7b484f3fb517b89696fcc4abd71283094f15878fb4d42a9ce38fe spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::scram::SERVER_KEY const code=sha256:62a4d96b6ba11668c3d9e833f138f51369c4244013a24016d5dcc4ff61909496 spec=sha256:b3286a98c283ffe5e8fc79b75c83599b324678821b2ebaf2ddb33d6975948703
+  def sasl::scram::startRangeOk fun code=sha256:81784297f15d4a0341140a3e2ce1e24711f0a70b4989864d7c527e84dbfbda7f spec=sha256:849a12d7f94ba1ff6095db2c0e891d823437bb60d82a337ae2a54d39d4c0c7f0 sig=(&Slice<U8>, &Slice<U8>, U64, &Slice<U8>, &Slice<U8>): Bool
+  def sasl::scramInit fun code=sha256:ecb614683308a3ac67c23c406fec574f1e6cc467eb85c1a62f84c5a507647f9e spec=sha256:a42216219456444bcc0a04fc74cf94a956b926dae637b1cc6d1e0bfd2f29435f sig=(&mut Array<U64, 32>, &mut Array<U8, 4224>, &mut Array<U8, 128>, U64, U64, U64): U64
+  def sasl::scramServerFinal fun code=sha256:83b3ff22b90b2a0d2928f4cd7e36ff9b93cc2f1f9e1dd23f5f751bd52a4b9e2f spec=sha256:339c0a03311e28d5a4125c858adbbb5c9dfd7eaafaa34ee5dbc8498870641118 sig=(&mut Array<U64, 32>, &mut Array<U8, 4224>, &mut Array<U8, 128>, &Slice<U8>, &mut Array<U64, 2>): U64
+  def sasl::scramServerFirst fun code=sha256:215f2ee41c3c70ccf2b81bd34dfd84d8044e5d1a6dd0ea76782eda71be428614 spec=sha256:ed094f31b20f30bba88a48ae182a92045dcbd2f6ef29ab5bd1a90fb81bc29473 sig=(&mut Array<U64, 32>, &mut Array<U8, 4224>, &mut Array<U8, 128>, &mut Slice<U8>, &Slice<U8>): U64
+  def sasl::scramStart fun code=sha256:68596396ee5538ffb1e58382eece39c135ccd58c91e46caaf84b4258b7f4505e spec=sha256:def46751535adc77455671f5cfa9266081022d5da28f8b88cbb0a7b46cdf486e sig=(&mut Array<U64, 32>, &mut Array<U8, 4224>, &mut Array<U8, 128>, &mut Slice<U8>, &Slice<U8>, &Slice<U8>, &Slice<U8>, U64, &Slice<U8>, &Slice<U8>): U64
+  def sasl::scramStartNonce fun code=sha256:65079ff476073461587181d0c10d936c7016b012ba803303ead58694d7c7344e spec=sha256:1cbe43ac7e8b8884088badc796ca7d0787b9bdbddbf69c6fbbaa244818be2bcc sig=(&mut Array<U64, 32>, &mut Array<U8, 4224>, &mut Array<U8, 128>, &mut Slice<U8>, &Slice<U8>, &Slice<U8>, &Slice<U8>, U64, &Slice<U8>, &Slice<U8>): U64
+  def sasl::userWireLen fun code=sha256:344c52217a1b0222629f74dd6d5d2d2cc71e117af844dacf946064c34699a09c spec=sha256:6e1c9dafe4e4f6e67b3587c7b369b1e0b1b8de84d1c4153da24254d521cfbefd sig=(&Slice<U8>): U64
+  def sasl::wr8 fun code=sha256:94696ecabb7da28c84501f6dc9904292fc3ada146036e4806ebb2b378543d871 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(&mut Slice<U8>, U64, U64): Unit
+  def sasl::writeGs2 fun code=sha256:37eb2bb62a71ed801e2d4327df779b98e864647a0e9f7c1db760cbd6804a9ef0 spec=sha256:ba2d689e7bbcf4f8900fc78f4ab032cf4b6104dee7e60cd6a13a70f452a33273 sig=(&mut Slice<U8>, U64, U64, &Slice<U8>): U64
+  def sasl::writeUser fun code=sha256:5c34c4a4cd4a3616aeaea52ef346cde7445e217e78c92885674c96f28e4c5c96 spec=sha256:3b72eb78da2d892127d42b0e61245d2d00184a3280dea3321874eae174caea3a sig=(&mut Slice<U8>, U64, &Slice<U8>): U64
+  law sasl::auth_message_fits claimed law auth_message_fits(bareLen: U64, firstLen: U64, finalLen: U64): bareLen > 858u64 || firstLen > SCRAM_SERVER_FIRST_MAX || finalLen > 1165u64 || authLen(bareLen, firstLen, finalLen) <= PB_AUTH_MAX
+  law sasl::b64_alphabet_rfc4648 claimed law b64_alphabet_rfc4648(v: U8): v >= 64u8 || (if (v < 26u8) { b64Enc(v) == 65u8 + v } else if (v < 52u8) { b64Enc(v) == 97u8 + (v - 26u8) } else if (v < 62u8) { b64Enc(v) == 48u8 + (v - 52u8) } else if (v == 62u8) { b64Enc(v) == 43u8 } else { b64Enc(v) == 47u8 })
+  law sasl::b64_buffer_roundtrip tested law b64_buffer_roundtrip(b: Bytes): b.len > SCRAM_SALT_MAX || b64RoundTrip(b)
+  law sasl::b64_dec_arith claimed law b64_dec_arith(c: U8): b64DecA(c.toU32()) == b64Dec(c).toU32()
+  law sasl::b64_dec_enc claimed law b64_dec_enc(v: U8): v >= 64u8 || b64Dec(b64Enc(v)) == v
+  law sasl::b64_enc_arith claimed law b64_enc_arith(v: U8): v >= 64u8 || b64EncA(v.toU32()) == b64Enc(v).toU32()
+  law sasl::b64_enc_dec claimed law b64_enc_dec(c: U8): b64Dec(c) == 255u8 || (b64Dec(c) < 64u8 && b64Enc(b64Dec(c)) == c)
+  law sasl::b64_group_canonical claimed law b64_group_canonical(y: U32): b64Dec4(y) == B64_BAD || (b64Dec4(y) <= 0xFF_FFFFu32 && b64Enc3(b64Dec4(y)) == y)
+  law sasl::b64_group_roundtrip claimed law b64_group_roundtrip(x: U32): x > 0xFF_FFFFu32 || b64Dec4(b64Enc3(x)) == x
+  law sasl::b64_pad1_canonical claimed law b64_pad1_canonical(y: U32): b64DecPad1(y) == B64_BAD || (b64DecPad1(y) <= 0xFFFFu32 && b64EncPad1(b64DecPad1(y)) == y)
+  law sasl::b64_pad1_roundtrip claimed law b64_pad1_roundtrip(x: U32): x > 0xFFFFu32 || b64DecPad1(b64EncPad1(x)) == x
+  law sasl::b64_pad2_canonical claimed law b64_pad2_canonical(y: U32): b64DecPad2(y) == B64_BAD || (b64DecPad2(y) <= 0xFFu32 && b64EncPad2(b64DecPad2(y)) == y)
+  law sasl::b64_pad2_roundtrip claimed law b64_pad2_roundtrip(x: U32): x > 0xFFu32 || b64DecPad2(b64EncPad2(x)) == x
+  law sasl::client_final_fits claimed law client_final_fits(cbindLen: U64, nonceLen: U64): cbindLen > 100u64 || nonceLen > SCRAM_NONCE_MAX || clientFinalLen(cbindLen, nonceLen) <= SCRAM_OUT_MAX
+  law sasl::client_first_fits claimed law client_first_fits(gs2Len: U64, userLen: U64, nonceLen: U64): gs2Len > 36u64 || userLen > 3u64 * SCRAM_USER_MAX || nonceLen > 88u64 || clientFirstLen(gs2Len, userLen, nonceLen) <= SCRAM_OUT_MAX
+  law sasl::codes_distinct claimed law codes_distinct(): SASL_ERR < E_ARG && E_ARG < E_SPACE && E_SPACE < E_ENTROPY && E_ENTROPY < E_PREP_PROHIBITED && E_PREP_PROHIBITED < E_PREP_NON_ASCII && E_PREP_NON_ASCII < E_MALFORMED && E_MALFORMED < E_EXTENSION && E_EXTENSION < E_NONCE && E_NONCE < E_SALT && E_SALT < E_ITERATIONS && E_ITERATIONS < E_ITER_RANGE && E_ITER_RANGE < E_SERVER && E_SERVER < E_DOWNGRADE && E_DOWNGRADE < E_SIGNATURE && E_SIGNATURE < E_STATE && isErr(E_ARG) && !isErr(SASL_ERR - 1u64) && !isErr(SCRAM_PASSWORD_MAX) && !isErr(SCRAM_OUT_MAX)
+  law sasl::final_match_succeeds claimed law final_match_succeeds(): finalResult(PH_FINAL, 0u64, true) == 0u64
+  law sasl::final_phase_matches_result claimed law final_phase_matches_result(ph: U64, parsed: U64, sigOk: Bool): (finalPhase(ph, parsed, sigOk) == PH_DONE) == (finalResult(ph, parsed, sigOk) == 0u64)
+  law sasl::final_result_is_error claimed law final_result_is_error(ph: U64, parsed: U64, sigOk: Bool): (parsed != 0u64 && !isErr(parsed)) || finalResult(ph, parsed, sigOk) == 0u64 || isErr(finalResult(ph, parsed, sigOk))
+  law sasl::final_success_needs_match claimed law final_success_needs_match(ph: U64, parsed: U64, sigOk: Bool): finalResult(ph, parsed, sigOk) != 0u64 || (ph == PH_FINAL && parsed == 0u64 && sigOk)
+  law sasl::iter_digit_bad claimed law iter_digit_bad(acc: U64, c: U8): (c >= 48u8 && c <= 57u8) || iterDigit(acc, c) == ITER_BAD
+  law sasl::iter_digit_exact claimed law iter_digit_exact(acc: U64, c: U8): acc > SCRAM_ITER_LIMIT || c < 48u8 || c > 57u8 || iterDigit(acc, c) == acc *% 10u64 +% (c -% 48u8).toU64()
+  law sasl::iter_digit_saturates claimed law iter_digit_saturates(acc: U64, c: U8): acc <= SCRAM_ITER_LIMIT || iterDigit(acc, c) > SCRAM_ITER_LIMIT
+  law sasl::layout_fits claimed law layout_fits(): PB_CBIND + 100u64 <= PB_AUTH && PB_AUTH + PB_AUTH_MAX <= PB_BYTES && KS_PASSWORD + 64u64 <= KS_SERVER_KEY && KS_SERVER_KEY + 32u64 <= KS_BYTES && ST_SALT_LEN < ST_WORDS
+  law sasl::nonce_must_extend claimed law nonce_must_extend(cn: Array<U8, 4224>, ca: U64, cl: U64, sn: Array<U8, 2048>, sa: U64, sl: U64, i: U64): cl > 88u64 || ca > 4224u64 - cl || sl > SCRAM_NONCE_MAX || sa > 2048u64 - sl || nonceCheck(cn, ca, cl, sn, sa, sl) != 0u64 || (sl > cl && (i >= sl || (printable(sn[sa + i]) && (i >= cl || sn[sa + i] == cn[ca + i]))))
+  law sasl::phase_done_needs_final claimed law phase_done_needs_final(ph: U64, step: U64, ok: Bool): phaseNext(ph, step, ok) != PH_DONE || (ph == PH_FINAL && step == STEP_SERVER_FINAL && ok)
+  law sasl::phase_end_final claimed law phase_end_final(ph: U64, step: U64, ok: Bool): (ph != PH_DONE && ph != PH_FAILED) || phaseNext(ph, step, ok) == PH_FAILED
+  law sasl::phase_final_needs_first claimed law phase_final_needs_first(ph: U64, step: U64, ok: Bool): phaseNext(ph, step, ok) != PH_FINAL || (ph == PH_FIRST && step == STEP_SERVER_FIRST && ok)
+  law sasl::phase_first_needs_ready claimed law phase_first_needs_ready(ph: U64, step: U64, ok: Bool): phaseNext(ph, step, ok) != PH_FIRST || (ph == PH_READY && step == STEP_START && ok)
+  law sasl::phase_refusal_fails claimed law phase_refusal_fails(ph: U64, step: U64): phaseNext(ph, step, false) == PH_FAILED
+  law sasl::phase_steps_advance claimed law phase_steps_advance(): phaseNext(PH_READY, STEP_START, true) == PH_FIRST && phaseNext(PH_FIRST, STEP_SERVER_FIRST, true) == PH_FINAL && phaseNext(PH_FINAL, STEP_SERVER_FINAL, true) == PH_DONE
+  law sasl::prep_class_secret claimed law prep_class_secret(b: U8): prepClassS(b) == prepClass(b)
+  law sasl::prep_verdict_spec tested law prep_verdict_spec(b: Bytes, n: U64): prepVerdict(b, n) == prepVerdictSpec(b, n)
+  law sasl::server_final_needs_phase_final tested law server_final_needs_phase_final(ph: U64, msg: Bytes): ph == PH_FINAL || finalOutside(ph, msg)
+  law sasl::server_first_needs_phase_first tested law server_first_needs_phase_first(ph: U64, msg: Bytes): ph == PH_FIRST || firstOutside(ph, msg)
+  law sasl::user_escape_roundtrip tested law user_escape_roundtrip(u: Bytes): u.len > SCRAM_USER_MAX || userRoundTrip(u)

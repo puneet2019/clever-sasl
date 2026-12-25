@@ -1,0 +1,6 @@
+[registry]
+name = "sasl"
+version = "0.1.0"
+description = "A SCRAM-SHA-256 client (RFC 5802, RFC 7677) with ASCII SASLprep (RFC 4013) in pure CleverLang: sans-I/O, caller-owned state; secret-typed password and keys; @noabort(strict) exports"
+license = "Apache-2.0 WITH LLVM-exception"
+keywords = ["sasl", "scram", "saslprep", "postgresql", "authentication"]

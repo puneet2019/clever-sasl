@@ -1,0 +1,345 @@
+package sasl
+
+import kdf.*
+
+// The SCRAM-SHA-256 client exchange (RFC 5802 §3, §5; RFC 7677 §3) over the caller's state:
+// three steps, each checked against the phase in st, each refusing before it writes to the
+// caller's output. docs/DESIGN.md "The exchange".
+//
+//   SaltedPassword  = PBKDF2-HMAC-SHA-256(password, salt, i, 32)   kdf.pbkdf2With
+//   ClientKey       = HMAC(SaltedPassword, "Client Key")            kdf.hmac
+//   StoredKey       = SHA-256(ClientKey)                            kdf.sha256Secret
+//   ClientSignature = HMAC(StoredKey, AuthMessage)
+//   ClientProof     = ClientKey ^ ClientSignature
+//   ServerKey       = HMAC(SaltedPassword, "Server Key")
+//   ServerSignature = HMAC(ServerKey, AuthMessage)                  kdf.hmacVerify compares it
+//
+// Secrecy: the password, its HMAC key in ks, SaltedPassword, ClientKey, StoredKey,
+// ClientSignature and ServerKey are `Secret<..>` and live in ks or on the stack of one call.
+// ks[KS_PASSWORD] is erased when client-final has been written, ks entirely when the exchange
+// ends in a way the library sees (DONE, or an error other than E_SPACE). An exchange the
+// caller abandons (an ErrorResponse, an I/O error, giving up after E_SPACE) keeps its secrets
+// in ks until the caller calls sasl_scram_wipe, which it must do on every exit. Two values
+// become public: ClientProof, which goes on the wire (proofOut, the one `declassify` here), and
+// the 1-bit verdict of the signature comparison, inside kdf's hmacVerify (tagEq32).
+// tests/declassify.expect lists both, and prepVerdict's. The stack is erased by the compiler,
+// not by this source: when control leaves the secret computation (at every export's return for
+// a C host; for a CleverLang caller when its outermost function that handles secret data
+// returns), the generated code zeroes the stack below it: what the call used where the
+// compiler measures that, otherwise a fixed depth with a limit (docs/DESIGN.md, "Secrets").
+//
+// Phases: PH_READY, PH_FIRST, PH_FINAL, then PH_DONE or PH_FAILED, both final. scramInit stores
+// PH_READY; after that every change of phase goes through phaseNext. start and server-first
+// check the phase through it too: they proceed only when it gives the next phase. server-final
+// compares the phase with PH_FINAL itself, sets it to finalPhase(..) and returns
+// finalResult(..) of the same arguments, so PH_DONE (what sasl_scram_verified reads) holds
+// exactly when the result is 0. E_SPACE changes no phase.
+// Each step checks, in this order: the magic and the phase; every length and range; every
+// content (SASLprep verdicts, the message's grammar); the output space. Only then does it
+// derive, write or erase. Every refusal of an argument or of a message's form is decided
+// before anything is derived, erased or written, so none leaves a partial result: E_SPACE
+// changes nothing, any other such refusal only ends the exchange (fail), and out is never
+// written (`ev` is, on E_SERVER and E_DOWNGRADE). A signature that does not match is the one
+// refusal that needs a derived value.
+//
+// Without the magic st is not known to be an exchange: the step returns E_STATE and writes
+// nothing to st, pb, ks, out or ev (fail is not called). Only scramInit and sasl_scram_wipe
+// write memory that has no magic. With the magic, a call in the wrong phase is E_STATE through
+// fail.
+//
+// The helpers phaseNext, finalResult and finalPhase are single expressions without `return`:
+// the `bv` prover refuses a `return` before the end of a function (docs/DESIGN.md "What is
+// proven").
+
+// ---- phases and verdict ---------------------------------------------------------------------
+
+// The phase after step `step` in phase ph, which passed its checks (ok) or not: start moves
+// PH_READY to PH_FIRST, server-first PH_FIRST to PH_FINAL, server-final PH_FINAL to PH_DONE;
+// anything else, and any step that did not pass, gives PH_FAILED. Not called on E_SPACE.
+internal fun phaseNext(ph: U64, step: U64, ok: Bool): U64 =
+  if (!ok) {
+    PH_FAILED
+  } else if (ph == PH_READY && step == STEP_START) {
+    PH_FIRST
+  } else if (ph == PH_FIRST && step == STEP_SERVER_FIRST) {
+    PH_FINAL
+  } else if (ph == PH_FINAL && step == STEP_SERVER_FINAL) {
+    PH_DONE
+  } else {
+    PH_FAILED
+  }
+
+// The result of server-final in phase ph: 0 (the exchange succeeded) only when ph is PH_FINAL,
+// the message parsed as a well-formed v= (parsed == 0) and the signature matched (sigOk);
+// otherwise parsed's error, E_SIGNATURE, or E_STATE.
+internal fun finalResult(ph: U64, parsed: U64, sigOk: Bool): U64 =
+  if (ph != PH_FINAL) {
+    E_STATE
+  } else if (parsed != 0u64) {
+    parsed
+  } else if (sigOk) {
+    0u64
+  } else {
+    E_SIGNATURE
+  }
+
+// The phase after server-final, from the same arguments as finalResult: PH_DONE exactly when
+// finalResult is 0. scramServerFinal stores this and nothing else sets PH_DONE.
+internal fun finalPhase(ph: U64, parsed: U64, sigOk: Bool): U64 =
+  phaseNext(ph, STEP_SERVER_FINAL, finalResult(ph, parsed, sigOk) == 0u64)
+
+// Ends the exchange with error e: phase PH_FAILED, st[ST_ERR] = e (the first error is kept),
+// ks zeroed; e. Called only on a state with the magic.
+internal fun fail(st: &mut Array<U64, 32>, ks: &mut Array<Secret<U8>, 128>, e: U64): U64 {
+  st[ST_PHASE] = phaseNext(st[ST_PHASE], 0u64, false)   // PH_FAILED (phase_refusal_fails)
+  if (st[ST_ERR] == 0u64) { st[ST_ERR] = e }
+  ks.fill(0u8)
+  e
+}
+
+// ---- keys -----------------------------------------------------------------------------------
+
+// The messages HMAC'd with SaltedPassword for ClientKey and ServerKey (RFC 5802 §3).
+private const CLIENT_KEY: Array<U8, 10> = [67, 108, 105, 101, 110, 116, 32, 75, 101,
+  121] // Client Key
+private const SERVER_KEY: Array<U8, 10> = [83, 101, 114, 118, 101, 114, 32, 75, 101,
+  121] // Server Key
+
+// Stores k's two SHA-256 states, big-endian, at ks[at, at + 64).
+internal fun keyStore(ks: &mut Array<Secret<U8>, 128>, at: U64, k: &HmacKey) {
+  if (at <= KS_BYTES - 64u64) {
+    for (j in 0u64 until 8u64) {
+      ks.storeBe32(at + 4u64 * j, k.inner[j])
+      ks.storeBe32(at + 32u64 + 4u64 * j, k.outer[j])
+    }
+  }
+}
+
+// The HmacKey stored at ks[at, at + 64) by keyStore.
+internal fun keyLoad(ks: &Array<Secret<U8>, 128>, at: U64): HmacKey {
+  var inner: Array<Secret<U32>, 8> = [0; 8]
+  var outer: Array<Secret<U32>, 8> = [0; 8]
+  if (at <= KS_BYTES - 64u64) {
+    for (j in 0u64 until 8u64) {
+      inner[j] = ks.loadBe32(at + 4u64 * j)
+      outer[j] = ks.loadBe32(at + 32u64 + 4u64 * j)
+    }
+  }
+  HmacKey(inner, outer)
+}
+
+// proof = ck ^ cs, made public: ClientProof goes on the wire (RFC 5802 §3). The one
+// `declassify` of this file, one per byte.
+internal fun proofOut(proof: &mut Array<U8, 32>, ck: &Array<Secret<U8>, 32>,
+  cs: &Array<Secret<U8>, 32>) {
+  for (i in 0u64 until 32u64) { proof[i] = declassify(ck[i] ^ cs[i]) }
+}
+
+// ---- steps ----------------------------------------------------------------------------------
+
+// sasl_scram_init: a new exchange in phase PH_READY with the floor and cap of the iteration
+// count (0 selects SCRAM_ITER_MIN and SCRAM_ITER_MAX) and flags (0 or SCRAM_RAW_PASSWORD); 0.
+// E_ARG, with st, pb and ks zeroed and no magic, when the floor is above the cap, the cap is
+// above SCRAM_ITER_LIMIT, or flags has another bit.
+internal fun scramInit(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>,
+  ks: &mut Array<Secret<U8>, 128>, iterMin: U64, iterMax: U64, flags: U64): U64 {
+  st.fill(0u64)
+  pb.fill(0u8)
+  ks.fill(0u8)
+  val lo = if (iterMin == 0u64) { SCRAM_ITER_MIN } else { iterMin }
+  val hi = if (iterMax == 0u64) { SCRAM_ITER_MAX } else { iterMax }
+  if (hi > SCRAM_ITER_LIMIT || lo > hi || (flags != 0u64 && flags != SCRAM_RAW_PASSWORD)) {
+    return E_ARG
+  }
+  st[ST_FLAGS] = flags
+  st[ST_ITER_MIN] = lo
+  st[ST_ITER_MAX] = hi
+  st[ST_PHASE] = PH_READY
+  st[ST_MAGIC] = ST_MAGIC_V
+  0u64
+}
+
+// The lengths and values of start's arguments, none of their bytes: the user's (255), the
+// password's, gs2 (N, Y or P), and cb_name and cb_data against gs2 (empty for N and Y, 1-32 and
+// 1-64 bytes for P). false gives E_ARG.
+private fun startRangeOk(user: &Bytes, password: &Slice<Secret<U8>>, gs2: U64, cbName: &Bytes,
+  cbData: &Bytes): Bool {
+  val cb = if (gs2 == SCRAM_GS2_P) {
+    cbName.len >= 1u64 && cbName.len <= SCRAM_CB_NAME_MAX && cbData.len >= 1u64
+      && cbData.len <= SCRAM_CB_DATA_MAX
+  } else {
+    cbName.len == 0u64 && cbData.len == 0u64
+  }
+  user.len <= SCRAM_USER_MAX && password.len <= SCRAM_PASSWORD_MAX && gs2 <= SCRAM_GS2_P && cb
+}
+
+// sasl_scram_start with the client nonce given as text (1 to 88 printable characters) instead
+// of entropy: the tests reproduce published exchanges with it, whose nonces were not made from
+// entropy. A client calls sasl_scram_start. Hazard: a nonce used twice lets a recorded
+// server-first and server-final be replayed, and the recorded v= verifies (the AuthMessage
+// repeats), which impersonates the server to a client without TLS. A caller with its own nonce
+// encoding must make each nonce fresh. E_ARG for a nonce that is empty, longer, or not
+// printable; otherwise as sasl_scram_start. Not a C export.
+fun scramStartNonce(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>,
+  ks: &mut Array<Secret<U8>, 128>, out: &mut Bytes, nonce: &Bytes, user: &Bytes,
+  password: &Slice<Secret<U8>>, gs2: U64, cbName: &Bytes, cbData: &Bytes): U64 {
+  if (st[ST_MAGIC] != ST_MAGIC_V) { return E_STATE }
+  val next = phaseNext(st[ST_PHASE], STEP_START, true)
+  if (next != PH_FIRST) { return fail(st, ks, E_STATE) }
+  // Lengths and values first, then contents: no byte of a slice is read before a refusal
+  // that needs none.
+  if (nonce.len == 0u64 || nonce.len > 88u64) { return fail(st, ks, E_ARG) }
+  if (!startRangeOk(user, password, gs2, cbName, cbData)) { return fail(st, ks, E_ARG) }
+  for (i in 0u64 until nonce.len) {
+    if (!printable(rd8(nonce, i).truncU8())) { return fail(st, ks, E_ARG) }
+  }
+  val p = gs2 == SCRAM_GS2_P
+  val vu = prepVerdict(user, user.len)
+  if (vu != 0u64) { return fail(st, ks, vu) }
+  if ((st[ST_FLAGS] & SCRAM_RAW_PASSWORD) == 0u64) {
+    val vp = prepVerdict(password, password.len)
+    if (vp != 0u64) { return fail(st, ks, vp) }
+  }
+  for (i in 0u64 until cbName.len) {
+    if (!cbNameChar(rd8(cbName, i).truncU8())) { return fail(st, ks, E_ARG) }
+  }
+  val g = if (p) { cbName.len +% 4u64 } else { 3u64 }
+  val wire = userWireLen(user)
+  val n = clientFirstLen(g, wire, nonce.len)
+  if (n > out.len) { return E_SPACE }
+  val k = hmacKey(password)
+  keyStore(ks, KS_PASSWORD, k)
+  // The GS2 header and the binding data at PB_CBIND, client-first-bare (the AuthMessage's
+  // start) at PB_AUTH, then both into out.
+  writeGs2(pb, PB_CBIND, gs2, cbName)
+  copyIn(pb, PB_CBIND +% g, cbData, 0u64, cbData.len)
+  wr8(pb, PB_AUTH, 0x6Eu64)                                                 // n=
+  wr8(pb, PB_AUTH +% 1u64, 0x3Du64)
+  writeUser(pb, PB_AUTH +% 2u64, user)
+  val r = PB_AUTH +% 2u64 +% wire
+  wr8(pb, r, 0x2Cu64)                                                       // ,r=
+  wr8(pb, r +% 1u64, 0x72u64)
+  wr8(pb, r +% 2u64, 0x3Du64)
+  copyIn(pb, r +% 3u64, nonce, 0u64, nonce.len)
+  val bare = n -% g
+  copyIn(out, 0u64, pb, PB_CBIND, g)
+  copyIn(out, g, pb, PB_AUTH, bare)
+  st[ST_GS2] = gs2
+  st[ST_GS2_LEN] = g
+  st[ST_CBIND_LEN] = g +% cbData.len
+  st[ST_BARE_LEN] = bare
+  st[ST_NONCE_AT] = r +% 3u64
+  st[ST_NONCE_LEN] = nonce.len
+  st[ST_PHASE] = next
+  n
+}
+
+// sasl_scram_start: the lengths and values below, then the entropy (18 to 64 bytes)
+// base64-encoded to the client nonce and scramStartNonce. Checks, the first failing one
+// deciding the code: the magic (E_STATE, nothing written) and the phase (E_STATE); the
+// entropy's length (E_ENTROPY); the user's length (255), the password's (SCRAM_PASSWORD_MAX),
+// gs2 (N, Y or P), cb_name and cb_data (empty for N and Y, 1-32 and 1-64 bytes for P) (each
+// E_ARG); the user's SASLprep verdict, then the password's (unless SCRAM_RAW_PASSWORD)
+// (E_PREP_*), then cb_name's characters (E_ARG); then out's space (E_SPACE). Then the HMAC key
+// of the password into ks and client-first into out and pb.
+internal fun scramStart(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>,
+  ks: &mut Array<Secret<U8>, 128>, out: &mut Bytes, entropy: &Bytes, user: &Bytes,
+  password: &Slice<Secret<U8>>, gs2: U64, cbName: &Bytes, cbData: &Bytes): U64 {
+  if (st[ST_MAGIC] != ST_MAGIC_V) { return E_STATE }
+  if (phaseNext(st[ST_PHASE], STEP_START, true) != PH_FIRST) { return fail(st, ks, E_STATE) }
+  if (entropy.len < SCRAM_ENTROPY_MIN || entropy.len > SCRAM_ENTROPY_MAX) {
+    return fail(st, ks, E_ENTROPY)
+  }
+  if (!startRangeOk(user, password, gs2, cbName, cbData)) { return fail(st, ks, E_ARG) }
+  var nonce: Array<U8, 88> = [0u8; 88]
+  val n = b64Encode(nonce, 0u64, entropy, 0u64, entropy.len)
+  // Never taken: 18 to 64 bytes are 24 to 88 characters. Written out for @noabort(strict).
+  if (n > 88u64) { return fail(st, ks, E_ENTROPY) }
+  scramStartNonce(st, pb, ks, out, nonce.sub(0u64, n), user, password, gs2, cbName, cbData)
+}
+
+// sasl_scram_server_first. Checks: the magic and the phase; msg's length; parseServerFirst
+// (lengths before contents, the salt text before decoding); out's space for client-final;
+// then PBKDF2, the proof, ServerKey into ks, client-final into out and pb, and the password's
+// key erased (nothing can fail between the last two).
+internal fun scramServerFirst(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>,
+  ks: &mut Array<Secret<U8>, 128>, out: &mut Bytes, msg: &Bytes): U64 {
+  if (st[ST_MAGIC] != ST_MAGIC_V) { return E_STATE }
+  val next = phaseNext(st[ST_PHASE], STEP_SERVER_FIRST, true)
+  if (next != PH_FINAL) { return fail(st, ks, E_STATE) }
+  var salt: Array<U8, 1024> = [0u8; 1024]
+  var sp: Array<U64, 8> = [0u64; 8]
+  val e = parseServerFirst(st, pb, msg, salt, sp)
+  if (e != 0u64) { return fail(st, ks, e) }
+  val n = clientFinalLen(st[ST_CBIND_LEN], sp[SF_NONCE_LEN])
+  val w = n -% 47u64                                     // without ",p=" and the proof
+  val bare = st[ST_BARE_LEN]
+  val auth = authLen(bare, msg.len, w)
+  val m = sp[SF_SALT_BYTES]
+  // Never taken in a state scramStart wrote (auth_message_fits) after parseServerFirst passed.
+  // Written out for @noabort(strict).
+  if (auth > PB_AUTH_MAX || m > SCRAM_SALT_MAX) { return fail(st, ks, E_STATE) }
+  if (n > out.len) { return E_SPACE }
+  // SaltedPassword, ClientKey, StoredKey and ServerKey (RFC 5802 §3)
+  val k = keyLoad(ks, KS_PASSWORD)
+  var salted: Array<Secret<U8>, 32> = [0; 32]
+  // Never taken: the salt is 1 to 1024 bytes and the count at least 1 after parseServerFirst.
+  // Written out so that a failed derivation can never leave an all-zero SaltedPassword.
+  if (!pbkdf2With(salted, k, salt.sub(0u64, m), sp[SF_ITER].truncU32())) {
+    return fail(st, ks, E_STATE)
+  }
+  var ck: Array<Secret<U8>, 32> = [0; 32]
+  hmac(ck, salted, CLIENT_KEY)
+  var sk: Array<Secret<U8>, 32> = [0; 32]
+  sha256Secret(sk, ck)
+  var srv: Array<Secret<U8>, 32> = [0; 32]
+  hmac(srv, salted, SERVER_KEY)
+  ks.sub(KS_SERVER_KEY, 32u64).copyFrom(srv)
+  // client-final-without-proof into out, then the AuthMessage completed in pb
+  wr8(out, 0u64, 0x63u64)                                                   // c=
+  wr8(out, 1u64, 0x3Du64)
+  val c = b64Encode(out, 2u64, pb, PB_CBIND, st[ST_CBIND_LEN])
+  wr8(out, 2u64 +% c, 0x2Cu64)                                              // ,r=
+  wr8(out, 3u64 +% c, 0x72u64)
+  wr8(out, 4u64 +% c, 0x3Du64)
+  copyIn(out, 5u64 +% c, msg, sp[SF_NONCE_AT], sp[SF_NONCE_LEN])
+  val a = PB_AUTH +% bare
+  wr8(pb, a, 0x2Cu64)
+  copyIn(pb, a +% 1u64, msg, 0u64, msg.len)
+  wr8(pb, a +% 1u64 +% msg.len, 0x2Cu64)
+  copyIn(pb, a +% 2u64 +% msg.len, out, 0u64, w)
+  // ClientSignature over the AuthMessage, and the proof after ",p="
+  var cs: Array<Secret<U8>, 32> = [0; 32]
+  hmac(cs, sk, pb.sub(PB_AUTH, auth))
+  var proof: Array<U8, 32> = [0u8; 32]
+  proofOut(proof, ck, cs)
+  wr8(out, w, 0x2Cu64)                                                      // ,p=
+  wr8(out, w +% 1u64, 0x70u64)
+  wr8(out, w +% 2u64, 0x3Du64)
+  b64Encode(out, w +% 3u64, proof, 0u64, 32u64)
+  ks.sub(KS_PASSWORD, 64u64).fill(0u8)
+  st[ST_AUTH_LEN] = auth
+  st[ST_ITER] = sp[SF_ITER]
+  st[ST_SALT_LEN] = m
+  st[ST_PHASE] = next
+  n
+}
+
+// sasl_scram_server_final: the magic and the phase; parseServerFinal; hmacVerify; then
+// st[ST_PHASE] = finalPhase(..) and ks erased; the result is finalResult(..) of the same
+// arguments.
+internal fun scramServerFinal(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>,
+  ks: &mut Array<Secret<U8>, 128>, msg: &Bytes, ev: &mut Array<U64, 2>): U64 {
+  if (st[ST_MAGIC] != ST_MAGIC_V) { return E_STATE }
+  val ph = st[ST_PHASE]
+  var tag: Array<U8, 32> = [0u8; 32]
+  val parsed = if (ph == PH_FINAL) { parseServerFinal(msg, st[ST_GS2], tag, ev) } else { E_STATE }
+  val an = st[ST_AUTH_LEN]
+  val sigOk = ph == PH_FINAL && parsed == 0u64 && an <= PB_AUTH_MAX
+    && hmacVerify(ks.sub(KS_SERVER_KEY, 32u64), pb.sub(PB_AUTH, an), tag)
+  val r = finalResult(ph, parsed, sigOk)
+  st[ST_PHASE] = finalPhase(ph, parsed, sigOk)
+  if (r != 0u64 && st[ST_ERR] == 0u64) { st[ST_ERR] = r }
+  ks.fill(0u8)
+  r
+}

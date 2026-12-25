@@ -1,0 +1,5 @@
+[package]
+name = "sasl"
+
+[deps]
+kdf = { path = "../deps/kdf", caps = [] }

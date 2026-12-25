@@ -1,0 +1,610 @@
+package sasl
+
+// The laws, each about the function the shipped code calls, not a copy of it. `proof by bv`
+// laws are bit-blasted by the Clever kernel and checked by a SAT certificate; `proof by lean:`
+// laws by Lean against the model `clever lean` emits for this file (core Lean only, the three
+// allowed axioms); a law with no `proof by` is tested, not proven: tests/tested_laws.txt lists
+// it with its reason, and `clever test` samples it. docs/DESIGN.md "What is proven".
+//
+// The `bv` kernel accepts a law only when every function it reaches is written without
+// `return` and the expanded term stays under 100,000 nodes: the helpers below are single
+// expressions (vals and if-else allowed), and the base64 groups use the branch-free digit
+// maps. Laws whose guard sampling seldom makes false are listed in tests/vacuity_ok.txt with
+// the evidence that the guard can be false (the solver's witness, or a witness law here for a
+// proven law); tools/vacuity.sh decides.
+//
+// Three properties of the exchange are laws about the helpers the steps go through: a server
+// nonce that does not extend the client's is refused (nonce_must_extend, about nonceCheck);
+// server-final is never accepted before server-first (phase_done_needs_final, about
+// phaseNext); success only if the signature matched (final_success_needs_match, about
+// finalResult, and final_phase_matches_result, which ties the phase sasl_scram_verified reads
+// to the result). Two laws over the exports themselves are tested:
+// server_final_needs_phase_final and server_first_needs_phase_first. SASLprep returns
+// printable ASCII byte for byte (saslprep_ascii_identity).
+//
+// b64_dec_enc, b64_enc_dec and b64_alphabet_rfc4648 are clever-utf8's laws (formats/utf8/src/
+// laws.clvr, clever-libs bad5ac5e; NOTICE) without the URL-safe alphabet.
+
+// ---- results and layout (layout.clvr) -------------------------------------------------------
+
+// The codes are errors, in increasing order, so pairwise distinct; no length a step returns is
+// an error.
+law codes_distinct(): SASL_ERR < E_ARG && E_ARG < E_SPACE && E_SPACE < E_ENTROPY
+  && E_ENTROPY < E_PREP_PROHIBITED && E_PREP_PROHIBITED < E_PREP_NON_ASCII
+  && E_PREP_NON_ASCII < E_MALFORMED && E_MALFORMED < E_EXTENSION && E_EXTENSION < E_NONCE
+  && E_NONCE < E_SALT && E_SALT < E_ITERATIONS && E_ITERATIONS < E_ITER_RANGE
+  && E_ITER_RANGE < E_SERVER && E_SERVER < E_DOWNGRADE && E_DOWNGRADE < E_SIGNATURE
+  && E_SIGNATURE < E_STATE && isErr(E_ARG) && !isErr(SASL_ERR - 1u64)
+  && !isErr(SCRAM_PASSWORD_MAX) && !isErr(SCRAM_OUT_MAX)
+  proof by bv
+
+// The regions of pb and ks fit their arrays and do not overlap.
+law layout_fits(): PB_CBIND + 100u64 <= PB_AUTH && PB_AUTH + PB_AUTH_MAX <= PB_BYTES
+  && KS_PASSWORD + 64u64 <= KS_SERVER_KEY && KS_SERVER_KEY + 32u64 <= KS_BYTES
+  && ST_SALT_LEN < ST_WORDS
+  proof by bv
+
+// ---- the exchange (scram.clvr) --------------------------------------------------------------
+
+// A client-first is written only in PH_READY, by a start that passed: start is not accepted
+// twice.
+law phase_first_needs_ready(ph: U64, step: U64, ok: Bool): phaseNext(ph, step, ok) != PH_FIRST
+  || (ph == PH_READY && step == STEP_START && ok)
+  proof by bv
+
+// A client-final is written only in PH_FIRST, by a server-first that passed its checks.
+law phase_final_needs_first(ph: U64, step: U64, ok: Bool): phaseNext(ph, step, ok) != PH_FINAL
+  || (ph == PH_FIRST && step == STEP_SERVER_FIRST && ok)
+  proof by bv
+
+// Success is reached only from PH_FINAL, by a server-final that passed: server-final is never
+// accepted before server-first.
+law phase_done_needs_final(ph: U64, step: U64, ok: Bool): phaseNext(ph, step, ok) != PH_DONE
+  || (ph == PH_FINAL && step == STEP_SERVER_FINAL && ok)
+  proof by bv
+
+// After PH_DONE or PH_FAILED every call fails: the exchange is used once, and a success is not
+// left standing by a later call.
+law phase_end_final(ph: U64, step: U64, ok: Bool): (ph != PH_DONE && ph != PH_FAILED)
+  || phaseNext(ph, step, ok) == PH_FAILED
+  proof by bv
+
+// A step that does not pass ends the exchange. (E_SPACE does not call phaseNext.)
+law phase_refusal_fails(ph: U64, step: U64): phaseNext(ph, step, false) == PH_FAILED
+  proof by bv
+
+// Each step that passes in its own phase advances.
+law phase_steps_advance(): phaseNext(PH_READY, STEP_START, true) == PH_FIRST
+  && phaseNext(PH_FIRST, STEP_SERVER_FIRST, true) == PH_FINAL
+  && phaseNext(PH_FINAL, STEP_SERVER_FINAL, true) == PH_DONE
+  proof by bv
+
+// Success only if the signature matched: server-final's result is 0 only in PH_FINAL, for a
+// well-formed v= whose signature matched.
+law final_success_needs_match(ph: U64, parsed: U64, sigOk: Bool):
+  finalResult(ph, parsed, sigOk) != 0u64 || (ph == PH_FINAL && parsed == 0u64 && sigOk)
+  proof by bv
+
+// A matching signature in PH_FINAL is a success.
+law final_match_succeeds(): finalResult(PH_FINAL, 0u64, true) == 0u64
+  proof by bv
+
+// Every other result is an error code.
+law final_result_is_error(ph: U64, parsed: U64, sigOk: Bool): (parsed != 0u64 && !isErr(parsed))
+  || finalResult(ph, parsed, sigOk) == 0u64 || isErr(finalResult(ph, parsed, sigOk))
+  proof by bv
+
+// The phase server-final stores is PH_DONE exactly when its result is 0: sasl_scram_verified
+// cannot be true after a refusal.
+law final_phase_matches_result(ph: U64, parsed: U64, sigOk: Bool):
+  (finalPhase(ph, parsed, sigOk) == PH_DONE) == (finalResult(ph, parsed, sigOk) == 0u64)
+  proof by bv
+
+// ---- the exports (api.clvr) -----------------------------------------------------------------
+
+// An exchange whose st holds phase ph (the magic set, pb and ks zero).
+private fun stateAt(st: &mut Array<U64, 32>, ph: U64) {
+  st[ST_MAGIC] = ST_MAGIC_V
+  st[ST_PHASE] = ph
+}
+
+// Outside PH_FINAL no server-final succeeds, whatever the message: the result is an error and
+// sasl_scram_verified is false after it. Tested, not proven: it runs the export on a message
+// of any length, and the model gives Bytes no length bound.
+private fun finalOutside(ph: U64, msg: &Bytes): Bool {
+  var st: Array<U64, 32> = [0; 32]
+  var pb: Array<U8, 4224> = [0; 4224]
+  var ks: Array<Secret<U8>, 128> = [0; 128]
+  var ev: Array<U64, 2> = [0; 2]
+  stateAt(st, ph)
+  val r = sasl_scram_server_final(st, pb, ks, msg, ev)
+  isErr(r) && !sasl_scram_verified(st)
+}
+law server_final_needs_phase_final(ph: U64, msg: Bytes): ph == PH_FINAL || finalOutside(ph, msg)
+
+// Outside PH_FIRST server-first returns an error and writes nothing to out. Tested, not
+// proven: as server_final_needs_phase_final.
+private fun firstOutside(ph: U64, msg: &Bytes): Bool {
+  var st: Array<U64, 32> = [0; 32]
+  var pb: Array<U8, 4224> = [0; 4224]
+  var ks: Array<Secret<U8>, 128> = [0; 128]
+  var out: Array<U8, 1212> = [0xA5u8; 1212]
+  stateAt(st, ph)
+  val r = sasl_scram_server_first(st, pb, ks, out, msg)
+  if (!isErr(r)) { return false }
+  for (j in 0u64 until 1212u64) {
+    if (out[j] != 0xA5u8) { return false }
+  }
+  true
+}
+law server_first_needs_phase_first(ph: U64, msg: Bytes): ph == PH_FIRST || firstOutside(ph, msg)
+
+// ---- the grammar (message.clvr) -------------------------------------------------------------
+
+// The longest client-first (a 36-byte "p=" header, 255 escaped user bytes, an 88-character
+// nonce) and client-final (100 bytes of channel-binding input, a 1024-character nonce) fit
+// SCRAM_OUT_MAX, and the longest AuthMessage fits PB_AUTH_MAX.
+law client_first_fits(gs2Len: U64, userLen: U64, nonceLen: U64): gs2Len > 36u64
+  || userLen > 3u64 * SCRAM_USER_MAX || nonceLen > 88u64
+  || clientFirstLen(gs2Len, userLen, nonceLen) <= SCRAM_OUT_MAX
+  proof by bv
+
+law client_final_fits(cbindLen: U64, nonceLen: U64): cbindLen > 100u64
+  || nonceLen > SCRAM_NONCE_MAX || clientFinalLen(cbindLen, nonceLen) <= SCRAM_OUT_MAX
+  proof by bv
+
+law auth_message_fits(bareLen: U64, firstLen: U64, finalLen: U64): bareLen > 858u64
+  || firstLen > SCRAM_SERVER_FIRST_MAX || finalLen > 1165u64
+  || authLen(bareLen, firstLen, finalLen) <= PB_AUTH_MAX
+  proof by bv
+
+// A digit extends a count still in range by one decimal place.
+law iter_digit_exact(acc: U64, c: U8): acc > SCRAM_ITER_LIMIT || c < 48u8 || c > 57u8
+  || iterDigit(acc, c) == acc *% 10u64 +% (c -% 48u8).toU64()
+  proof by bv
+
+// A count above 2^31 - 1 stays above it whatever follows, so no long count wraps to a small
+// one (2^32 + 4096 is not read as 4096).
+law iter_digit_saturates(acc: U64, c: U8): acc <= SCRAM_ITER_LIMIT
+  || iterDigit(acc, c) > SCRAM_ITER_LIMIT
+  proof by bv
+
+// A character that is not a digit makes the count unreadable.
+law iter_digit_bad(acc: U64, c: U8): (c >= 48u8 && c <= 57u8) || iterDigit(acc, c) == ITER_BAD
+  proof by bv
+
+// A server nonce that does not extend the client's is refused: when nonceCheck passes, the
+// combined nonce is longer than the client nonce, every character of it is printable, and it
+// equals the client nonce at every index below that one's length. Stated for any offsets in
+// buffers of the real sizes (the client nonce in pb, the combined nonce in msg), so that an
+// offset bug is inside the law. Proven in Lean: `bv` does not take arrays.
+law nonce_must_extend(cn: Array<U8, 4224>, ca: U64, cl: U64, sn: Array<U8, 2048>, sa: U64,
+  sl: U64, i: U64): cl > 88u64 || ca > 4224u64 - cl || sl > SCRAM_NONCE_MAX
+  || sa > 2048u64 - sl || nonceCheck(cn, ca, cl, sn, sa, sl) != 0u64
+  || (sl > cl && (i >= sl || (printable(sn[sa + i]) && (i >= cl || sn[sa + i] == cn[ca + i]))))
+  proof by lean:
+    -- nonceCheck's guards hold for these offsets, rd8 never traps inside them, and its loop
+    -- either runs every index (result 0) or stops at the first bad one (E_NONCE); so a result of
+    -- 0 gives every index's check, which is the claim read at index i.
+    have nc_main : ∀ (cn sn : Array UInt8) (ca cl sa sl : UInt64),
+        cn.size = 4224 → sn.size = 2048 → cl.toNat ≤ 88 → ca.toNat ≤ 4224 - cl.toNat →
+        sl.toNat ≤ 1024 → sa.toNat ≤ 2048 - sl.toNat →
+        ∃ v, «sasl::nonceCheck» cn ca cl sn sa sl = .ok v ∧ (v = 0 → cl < sl ∧
+          ∀ k, k < sl.toNat → «sasl::printable» (aidxU sn (sa.toNat + k)) = true ∧
+            (k < cl.toNat → aidxU sn (sa.toNat + k) = aidxU cn (ca.toNat + k))) := by
+      intro cn sn ca cl sa sl hcn hsn hcl hca hsl hsa
+      have hrd : ∀ (b : Array UInt8) (a : UInt64), «sasl::rd8» b a =
+          .ok (ite (a < UInt64.ofNat b.size) (aidxU b a.toNat).toUInt64 0) := by
+        intro b a
+        unfold «sasl::rd8»
+        by_cases h : a < UInt64.ofNat b.size
+        · have h' : a.toNat < b.size := by
+            have := UInt64.lt_iff_toNat_lt.mp h
+            rw [UInt64.toNat_ofNat'] at this
+            omega
+          simp [h, h']
+        · simp [h]
+      have hfor : ∀ {β : Type} (r : Range64) (b : β) (f : UInt64 → β → Except Trap (ForInStep β)),
+          forIn r b f = r.forIn b f := fun _ _ _ => rfl
+      have hyield : ∀ (j n : Nat) (b b' : Option UInt64 × Unit)
+          (F : Nat → Option UInt64 × Unit → Except Trap (ForInStep (Option UInt64 × Unit))),
+          F j b = .ok (.yield b') → loopNat j (n + 1) b F = loopNat (j + 1) n b' F := by
+        intro j n b b' F h
+        show (F j b >>= fun r => _) = _
+        rw [h]
+        rfl
+      have hdone : ∀ (j n : Nat) (b d : Option UInt64 × Unit)
+          (F : Nat → Option UInt64 × Unit → Except Trap (ForInStep (Option UInt64 × Unit))),
+          F j b = .ok (.done d) → loopNat j (n + 1) b F = .ok d := by
+        intro j n b d F h
+        show (F j b >>= fun r => _) = _
+        rw [h]
+        rfl
+      -- the loop: every step either stops with E_NONCE or continues with the same state, so it
+      -- ends with that state exactly when every step continues
+      have hloop : ∀ (F : Nat → Option UInt64 × Unit →
+            Except Trap (ForInStep (Option UInt64 × Unit)))
+          (n j : Nat), (∀ k s, F k s = .ok (.done (some «sasl::E_NONCE», ())) ∨
+            F k s = .ok (.yield (none, ()))) →
+          loopNat j n (none, ()) F =
+            @ite _ (∀ k, k < n → F (j + k) (none, ()) = .ok (.yield (none, ())))
+              (Classical.propDecidable _) (.ok (none, ())) (.ok (some «sasl::E_NONCE», ())) := by
+        intro F n
+        induction n with
+        | zero =>
+          intro j _
+          rw [ite_cond_eq_true _ _ (eq_true (fun k hk => absurd hk (Nat.not_lt_zero k)))]
+          rfl
+        | succ n ih =>
+          intro j hF
+          rcases hF j (none, ()) with h | h
+          · rw [hdone j n _ _ F h]
+            have hn : ¬ ∀ k, k < n + 1 → F (j + k) (none, ()) = .ok (.yield (none, ())) := by
+              intro hall
+              have := hall 0 (by omega)
+              rw [Nat.add_zero, h] at this
+              cases this
+            rw [ite_cond_eq_false _ _ (eq_false hn)]
+          · rw [hyield j n _ _ F h, ih (j + 1) hF]
+            by_cases hall : ∀ k, k < n → F (j + 1 + k) (none, ()) = .ok (.yield (none, ()))
+            · have hall' : ∀ k, k < n + 1 → F (j + k) (none, ()) = .ok (.yield (none, ())) := by
+                intro k hk
+                cases k with
+                | zero => rw [Nat.add_zero]; exact h
+                | succ k => rw [show j + (k + 1) = j + 1 + k by omega]; exact hall k (by omega)
+              rw [ite_cond_eq_true _ _ (eq_true hall), ite_cond_eq_true _ _ (eq_true hall')]
+            · have hn : ¬ ∀ k, k < n + 1 → F (j + k) (none, ()) = .ok (.yield (none, ())) := by
+                intro h2
+                apply hall
+                intro k hk
+                rw [show j + 1 + k = j + (k + 1) by omega]
+                exact h2 (k + 1) (by omega)
+              rw [ite_cond_eq_false _ _ (eq_false hall), ite_cond_eq_false _ _ (eq_false hn)]
+      have g1 : decide (ca > UInt64.ofNat 4224) = false := by
+        simp only [decide_eq_false_iff_not, gt_iff_lt, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat',
+            Nat.reducePow]
+        omega
+      have g2 : U64.subC (UInt64.ofNat 4224) ca = .ok (UInt64.ofNat 4224 - ca) := by
+        have : ¬ (UInt64.ofNat 4224 < ca) := by
+          simp only [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat', Nat.reducePow]
+          omega
+        simp only [U64.subC, this, ite_false]
+      have g3 : decide (cl > UInt64.ofNat 4224 - ca) = false := by
+        simp only [decide_eq_false_iff_not, gt_iff_lt, UInt64.lt_iff_toNat_lt, UInt64.toNat_sub,
+            UInt64.toNat_ofNat', Nat.reducePow]
+        omega
+      have g4 : decide (sa > UInt64.ofNat 2048) = false := by
+        simp only [decide_eq_false_iff_not, gt_iff_lt, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat',
+            Nat.reducePow]
+        omega
+      have g5 : U64.subC (UInt64.ofNat 2048) sa = .ok (UInt64.ofNat 2048 - sa) := by
+        have : ¬ (UInt64.ofNat 2048 < sa) := by
+          simp only [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat', Nat.reducePow]
+          omega
+        simp only [U64.subC, this, ite_false]
+      have g6 : decide (sl > UInt64.ofNat 2048 - sa) = false := by
+        simp only [decide_eq_false_iff_not, gt_iff_lt, UInt64.lt_iff_toNat_lt, UInt64.toNat_sub,
+            UInt64.toNat_ofNat', Nat.reducePow]
+        omega
+      have g7 : decide (sl > «sasl::SCRAM_NONCE_MAX») = false := by
+        show decide (sl > (1024 : UInt64)) = false
+        simp only [decide_eq_false_iff_not, gt_iff_lt, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat]
+        omega
+      have hE : «sasl::E_NONCE» ≠ 0 := by
+        unfold «sasl::E_NONCE»
+        decide
+      have hx : ∀ x : UInt8, x.toUInt64.toUInt8 = x := by intro x; simp
+      have hinj : ∀ x y : UInt8, x.toUInt64 = y.toUInt64 → x = y := by
+        intro x y h
+        have h2 := congrArg UInt64.toUInt8 h
+        rwa [hx, hx] at h2
+      have hite : ∀ (P : Prop) {inst : Decidable P} (a b : Except Trap UInt64) (Q : UInt64 → Prop),
+          (P → ∃ v, a = .ok v ∧ Q v) → (¬P → ∃ v, b = .ok v ∧ Q v) →
+          ∃ v, @ite _ P inst a b = .ok v ∧ Q v := by
+        intro P inst a b Q h1 h2
+        by_cases hp : P
+        · rw [ite_cond_eq_true _ _ (eq_true hp)]
+          exact h1 hp
+        · rw [ite_cond_eq_false _ _ (eq_false hp)]
+          exact h2 hp
+      unfold «sasl::nonceCheck»
+      -- `-iota`: simp must not rewrite the loop result's `match` (that would add its equation
+      -- lemmas to the model)
+      simp -iota only [hcn, hsn, hrd, hfor, Range64.forIn_eq, g1, g2, g3, g4, g5, g6, g7,
+          except_ok_bind, Bool.false_eq_true, ite_false, ite_true]
+      rw [hloop]
+      · cases hc : decide (sl ≤ cl)
+        · simp -iota only [Bool.false_eq_true, ite_false, ite_true]
+          have hlt : cl < sl := by
+            have := of_decide_eq_false hc
+            simp only [UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt] at this ⊢
+            omega
+          rw [except_ite_bind]
+          refine hite _ _ _ _ (fun hall => ⟨0, rfl, fun _ => ⟨hlt, ?_⟩⟩)
+            (fun _ => ⟨«sasl::E_NONCE», rfl, fun h => absurd h hE⟩)
+          intro k hk
+          have hb : sa + UInt64.ofNat k < UInt64.ofNat 2048 := by
+            simp only [UInt64.lt_iff_toNat_lt, UInt64.toNat_add, UInt64.toNat_ofNat', Nat.reducePow]
+            omega
+          have hbn : (sa + UInt64.ofNat k).toNat = sa.toNat + k := by
+            simp only [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.reducePow]
+            omega
+          have h := hall k (by simp only [UInt64.toNat_zero, Nat.sub_zero]; exact hk)
+          simp only [UInt64.toNat_zero, Nat.zero_add, hb, hbn, ite_true, hx] at h
+          cases hp : «sasl::printable» (aidxU sn (sa.toNat + k))
+          · simp only [hp, Bool.not_false, ite_true] at h
+            simp at h
+          · refine ⟨rfl, fun hkc => ?_⟩
+            have hkc' : UInt64.ofNat k < cl := by
+              simp only [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat', Nat.reducePow]
+              omega
+            have hcb : ca + UInt64.ofNat k < UInt64.ofNat 4224 := by
+              simp only [UInt64.lt_iff_toNat_lt, UInt64.toNat_add, UInt64.toNat_ofNat',
+                  Nat.reducePow]
+              omega
+            have hcbn : (ca + UInt64.ofNat k).toNat = ca.toNat + k := by
+              simp only [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.reducePow]
+              omega
+            simp only [hp, Bool.not_true, Bool.false_eq_true, ite_false, decide_eq_true hkc',
+                ite_true, hcb, hcbn] at h
+            split at h
+            · simp at h
+            · rename_i hne
+              simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hne
+              exact hinj _ _ hne
+        · exact ⟨«sasl::E_NONCE», rfl, fun h => absurd h hE⟩
+      · intro k s
+        repeat' split
+        all_goals first | exact Or.inl rfl | exact Or.inr rfl
+    intro cn ca cl sn sa sl i
+    by_cases h1 : cl > (88 : UInt64)
+    · simp only [decide_eq_true h1, ite_true, Bool.true_or, except_ok_bind, except_pure_ok]
+    have hcl : cl.toNat ≤ 88 := by
+      simp only [gt_iff_lt, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] at h1
+      omega
+    have s1 : U64.subC (4224 : UInt64) cl = .ok (4224 - cl) := by
+      have : ¬ ((4224 : UInt64) < cl) := by
+        simp only [UInt64.lt_iff_toNat_lt, UInt64.reduceToNat]
+        omega
+      simp only [U64.subC, this, ite_false]
+    by_cases h2 : ca > 4224 - cl
+    · simp only [decide_eq_false h1, decide_eq_true h2, s1, Bool.false_eq_true, ite_true,
+          ite_false, except_ok_bind, except_pure_ok]
+    have hca : ca.toNat ≤ 4224 - cl.toNat := by
+      simp only [gt_iff_lt, UInt64.lt_iff_toNat_lt, UInt64.toNat_sub, UInt64.reduceToNat] at h2
+      omega
+    by_cases h3 : sl > «sasl::SCRAM_NONCE_MAX»
+    · simp only [decide_eq_false h1, decide_eq_false h2, decide_eq_true h3, s1, Bool.false_eq_true,
+          ite_true, ite_false, except_ok_bind, except_pure_ok]
+    have hsl : sl.toNat ≤ 1024 := by
+      have h3' : ¬ sl > (1024 : UInt64) := h3
+      simp only [gt_iff_lt, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] at h3'
+      omega
+    have s2 : U64.subC (2048 : UInt64) sl = .ok (2048 - sl) := by
+      have : ¬ ((2048 : UInt64) < sl) := by
+        simp only [UInt64.lt_iff_toNat_lt, UInt64.reduceToNat]
+        omega
+      simp only [U64.subC, this, ite_false]
+    by_cases h4 : sa > 2048 - sl
+    · simp only [decide_eq_false h1, decide_eq_false h2, decide_eq_false h3, decide_eq_true h4, s1,
+          s2, Bool.false_eq_true, ite_true, ite_false, except_ok_bind, except_pure_ok]
+    have hsa : sa.toNat ≤ 2048 - sl.toNat := by
+      simp only [gt_iff_lt, UInt64.lt_iff_toNat_lt, UInt64.toNat_sub, UInt64.reduceToNat] at h4
+      omega
+    simp only [decide_eq_false h1, decide_eq_false h2, decide_eq_false h3, decide_eq_false h4, s1,
+        s2, Bool.false_eq_true, ite_true, ite_false, except_ok_bind, except_pure_ok]
+    have hax : ∀ {n : Nat} (v : Vector UInt8 n) (j : Nat) (h : j < n),
+        aidxU v.toArray j = v[j] := by
+      intro n v j h
+      simp [aidxU, h]
+    obtain ⟨v, hv, hv0⟩ := nc_main cn.toArray sn.toArray ca cl sa sl (Vector.size_toArray _)
+      (Vector.size_toArray _) hcl hca hsl hsa
+    rw [hv]
+    simp only [except_ok_bind]
+    by_cases hv1 : v = 0
+    · obtain ⟨hlt, hall⟩ := hv0 hv1
+      subst hv1
+      simp only [bne_self_eq_false, Bool.false_eq_true, ite_false, decide_eq_true hlt, ite_true]
+      by_cases hi : i ≥ sl
+      · simp only [decide_eq_true hi, ite_true]
+      · have hk : i.toNat < sl.toNat := by
+          simp only [ge_iff_le, UInt64.le_iff_toNat_le] at hi
+          omega
+        obtain ⟨hp, heq⟩ := hall i.toNat hk
+        have hsi : (sa + i).toNat = sa.toNat + i.toNat := by
+          simp only [UInt64.toNat_add, Nat.reducePow]
+          omega
+        have a1 : U64.addC sa i = .ok (sa + i) := by
+          simp [BitVec.uaddOverflow]
+          omega
+        have hsi2 : (sa + i).toNat < 2048 := by omega
+        simp only [decide_eq_false hi, Bool.false_eq_true, ite_false, a1, except_ok_bind, idxC,
+            hsi2, dite_true]
+        have hp' : «sasl::printable» sn[(sa + i).toNat] = true := by
+          rw [← hax sn _ hsi2, hsi]
+          exact hp
+        simp only [hp', ite_true]
+        by_cases hic : i ≥ cl
+        · simp only [decide_eq_true hic, ite_true]
+        · have hic' : i.toNat < cl.toNat := by
+            simp only [ge_iff_le, UInt64.le_iff_toNat_le] at hic
+            omega
+          have hci : (ca + i).toNat = ca.toNat + i.toNat := by
+            simp only [UInt64.toNat_add, Nat.reducePow]
+            omega
+          have a2 : U64.addC ca i = .ok (ca + i) := by
+            simp [BitVec.uaddOverflow]
+            omega
+          have hci2 : (ca + i).toNat < 4224 := by omega
+          simp only [decide_eq_false hic, Bool.false_eq_true, ite_false, a1, a2, except_ok_bind,
+              idxC, hsi2, hci2, dite_true]
+          have heq' : sn[(sa + i).toNat] = cn[(ca + i).toNat] := by
+            rw [← hax sn _ hsi2, ← hax cn _ hci2, hsi, hci]
+            exact heq hic'
+          simp only [heq', beq_self_eq_true]
+    · have hne : (v != 0) = true := by simp only [bne_iff_ne, ne_eq, hv1, not_false_eq_true]
+      simp only [hne, ite_true]
+
+// The positive side, and nonce_must_extend's witness in tests/vacuity_ok.txt: a printable
+// client nonce of 1 to 88 characters at its pb offset, extended by 1 or more printable
+// characters to at most 1024, is accepted. A nonceCheck that refuses everything fails here.
+// Tested, not proven: b is a Bytes, which the model leaves unbounded.
+private fun printableOf(x: U8): U8 {
+  val c = 33u8 + x % 93u8
+  if (c >= 44u8) { c + 1u8 } else { c }
+}
+private fun extensionAccepted(b: &Bytes, k: U8): Bool {
+  var cn: Array<U8, 4224> = [0; 4224]
+  var sn: Array<U8, 2048> = [0; 2048]
+  val cl = 1u64 + (k % 88u8).toU64()
+  val tl =
+    if (b.len == 0u64) { 1u64 } else if (b.len > 1024u64 - cl) { 1024u64 - cl } else { b.len }
+  for (j in 0u64 until cl) {
+    val c = printableOf(if (j < b.len) { b[j] } else { k })
+    cn[133u64 + j] = c
+    sn[2u64 + j] = c
+  }
+  for (j in 0u64 until tl) {
+    sn[2u64 + cl + j] = printableOf(if (j < b.len) { b[j] ^ k } else { k })
+  }
+  nonceCheck(cn, 133u64, cl, sn, 2u64, cl + tl) == 0u64
+}
+law nonce_accepts_extension(b: Bytes, k: U8): extensionAccepted(b, k)
+
+// ---- base64 (b64.clvr) ----------------------------------------------------------------------
+
+// The alphabet is a bijection 0..63 to its 64 characters; every other byte (`=` too) is
+// invalid; and it is RFC 4648's table 1.
+law b64_dec_enc(v: U8): v >= 64u8 || b64Dec(b64Enc(v)) == v
+  proof by bv
+
+law b64_enc_dec(c: U8): b64Dec(c) == 255u8 || (b64Dec(c) < 64u8 && b64Enc(b64Dec(c)) == c)
+  proof by bv
+
+law b64_alphabet_rfc4648(v: U8): v >= 64u8 || (if (v < 26u8) {
+  b64Enc(v) == 65u8 + v
+} else if (v < 52u8) {
+  b64Enc(v) == 97u8 + (v - 26u8)
+} else if (v < 62u8) {
+  b64Enc(v) == 48u8 + (v - 52u8)
+} else if (v == 62u8) {
+  b64Enc(v) == 43u8
+} else {
+  b64Enc(v) == 47u8
+})
+  proof by bv
+
+// The branch-free digit maps the groups use are the table's.
+law b64_enc_arith(v: U8): v >= 64u8 || b64EncA(v.toU32()) == b64Enc(v).toU32()
+  proof by bv
+
+law b64_dec_arith(c: U8): b64DecA(c.toU32()) == b64Dec(c).toU32()
+  proof by bv
+
+// A group decodes to the value it encodes, and a group that decodes is the encoding of its
+// value: one text per value. The same for the two padded final groups, whose pad bits must be
+// zero.
+law b64_group_roundtrip(x: U32): x > 0xFF_FFFFu32 || b64Dec4(b64Enc3(x)) == x
+  proof by bv
+
+law b64_group_canonical(y: U32): b64Dec4(y) == B64_BAD
+  || (b64Dec4(y) <= 0xFF_FFFFu32 && b64Enc3(b64Dec4(y)) == y)
+  proof by bv
+
+law b64_pad1_roundtrip(x: U32): x > 0xFFFFu32 || b64DecPad1(b64EncPad1(x)) == x
+  proof by bv
+
+law b64_pad1_canonical(y: U32): b64DecPad1(y) == B64_BAD
+  || (b64DecPad1(y) <= 0xFFFFu32 && b64EncPad1(b64DecPad1(y)) == y)
+  proof by bv
+
+law b64_pad2_roundtrip(x: U32): x > 0xFFu32 || b64DecPad2(b64EncPad2(x)) == x
+  proof by bv
+
+law b64_pad2_canonical(y: U32): b64DecPad2(y) == B64_BAD
+  || (b64DecPad2(y) <= 0xFFu32 && b64EncPad2(b64DecPad2(y)) == y)
+  proof by bv
+
+// Over whole buffers: decoding the encoding of b gives b back. Tested, not proven: b is a
+// Bytes, which the model leaves unbounded; the group laws above are proven.
+private fun b64RoundTrip(b: &Bytes): Bool {
+  var t: Array<U8, 1368> = [0; 1368]
+  var d: Array<U8, 1024> = [0; 1024]
+  val n = b64Encode(t, 0u64, b, 0u64, b.len)
+  if (isErr(n) || n != b64EncodedLen(b.len)) { return false }
+  val m = b64Decode(d, t, 0u64, n)
+  m == b.len && bytesEq(d, 0u64, b, 0u64, m)
+}
+law b64_buffer_roundtrip(b: Bytes): b.len > SCRAM_SALT_MAX || b64RoundTrip(b)
+
+// A text made of alphabet characters from b (each byte's low 6 bits), cut to a multiple of 4,
+// its last one or two characters "=" when k says so: when it decodes, it is the encoding of
+// what it decodes to. Tested, not proven: as b64_buffer_roundtrip.
+private fun b64Canonical(b: &Bytes, k: U8): Bool {
+  var t: Array<U8, 1368> = [0; 1368]
+  val n = if (b.len > 1368u64) { 1368u64 } else { b.len - b.len % 4u64 }
+  for (i in 0u64 until n) { t[i] = b64Enc(b[i] & 63u8) }
+  if (n >= 4u64 && k % 3u8 != 0u8) { t[n - 1u64] = 61u8 }
+  if (n >= 4u64 && k % 3u8 == 2u8) { t[n - 2u64] = 61u8 }
+  var d: Array<U8, 1024> = [0; 1024]
+  val m = b64Decode(d, t, 0u64, n)
+  if (isErr(m)) { return true }
+  var e: Array<U8, 1368> = [0; 1368]
+  val w = b64Encode(e, 0u64, d, 0u64, m)
+  w == n && bytesEq(e, 0u64, t, 0u64, n)
+}
+law b64_buffer_canonical(b: Bytes, k: U8): b64Canonical(b, k)
+
+// ---- SASLprep (saslprep.clvr) ---------------------------------------------------------------
+
+// The branch-free class of a secret byte is the class of the table.
+law prep_class_secret(b: U8): prepClassS(b) == prepClass(b)
+  proof by bv
+
+// The verdict on n bytes (secret, branch-free, one declassify) is the plain loop's, for a
+// string of any length. Tested, not proven: b is a Bytes, which the model leaves unbounded.
+law prep_verdict_spec(b: Bytes, n: U64): prepVerdict(b, n) == prepVerdictSpec(b, n)
+
+// Printable ASCII is returned byte for byte: the string made from b (byte j becomes 0x20 +
+// b[j] % 95) comes back unchanged, with its length as the result. Tested, not proven: b is a
+// Bytes, which the model leaves unbounded; prep_class_secret, per byte, is proven.
+private fun prepOutByte(b: &Bytes, i: U64): Secret<U8> {
+  var s: Array<U8, 256> = [0; 256]
+  var o: Array<Secret<U8>, 256> = [0; 256]
+  if (b.len > 256u64 || i >= b.len) { return 0u8 }
+  for (j in 0u64 until b.len) { s[j] = 32u8 + b[j] % 95u8 }
+  val n = saslprepAscii(o.sub(0u64, b.len), s.sub(0u64, b.len), 0u64)
+  if (n != b.len) { return s[i] ^ 1u8 }
+  o[i]
+}
+law saslprep_ascii_identity(b: Bytes, i: U64): b.len > 256u64 || i >= b.len
+  || prepOutByte(b, i) == 32u8 + b[i] % 95u8
+
+// ---- the user name (message.clvr) -----------------------------------------------------------
+
+// The escaped name holds no "," and gives the name back when "=2C" is read as "," and "=3D" as
+// "=" (RFC 5802 §5.1 "n"). Tested, not proven: u is a Bytes, which the model leaves unbounded.
+private fun userRoundTrip(u: &Bytes): Bool {
+  var w: Array<U8, 765> = [0; 765]
+  val n = writeUser(w, 0u64, u)
+  if (isErr(n) || n != userWireLen(u)) { return false }
+  var j = 0u64
+  var k = 0u64
+  while (j < n && k < u.len) decreases (n - j) {
+    val c = w[j]
+    if (c == 44u8) { return false }
+    if (c == 61u8 && j + 2u64 < n && w[j + 1u64] == 50u8 && w[j + 2u64] == 67u8) {
+      if (u[k] != 44u8) { return false }
+      j = j + 3u64
+    } else if (c == 61u8 && j + 2u64 < n && w[j + 1u64] == 51u8 && w[j + 2u64] == 68u8) {
+      if (u[k] != 61u8) { return false }
+      j = j + 3u64
+    } else {
+      if (c == 61u8 || u[k] != c) { return false }
+      j = j + 1u64
+    }
+    k = k + 1u64
+  }
+  j == n && k == u.len
+}
+law user_escape_roundtrip(u: Bytes): u.len > SCRAM_USER_MAX || userRoundTrip(u)

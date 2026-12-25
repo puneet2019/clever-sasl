@@ -1,0 +1,108 @@
+package sasl
+
+// The exports: a SCRAM-SHA-256 client (RFC 5802, RFC 7677) as a sans-I/O engine, and SASLprep
+// (RFC 4013) for printable ASCII. The caller owns all memory (an exchange is st, 32 U64 words,
+// pb, 4224 bytes, both public, and ks, 128 secret bytes) and supplies the bytes, the entropy
+// for the client nonce and the decision to accept AuthenticationOk. Every export is
+// @noabort(strict): no input, buffer contents or call sequence makes it trap, allocate,
+// recurse or call the host.
+//
+// A result at or above SASL_ERR (2^64 - 256) is an error (layout.clvr). Output buffers and inputs
+// must not overlap. Every refusal of an argument or of a message's form is decided before anything
+// is derived, erased or written; a signature that does not match is the one refusal that needs a
+// derived value. No error writes to out, and only E_SERVER and E_DOWNGRADE write ev. E_SPACE leaves
+// st, pb and ks byte for byte as they were, and the call can be made again with a larger out. Any
+// other error ends the exchange and erases ks. A call on memory sasl_scram_init did not make (no
+// magic: zeroed memory included) gives E_STATE and writes nothing at all, to st, pb, ks, out or ev.
+// The caller calls sasl_scram_wipe on every exit from an exchange, also those the library does not
+// see: an ErrorResponse after client-first or client-final, an I/O error, giving up after E_SPACE.
+
+// ---- the exchange ---------------------------------------------------------------------------
+
+// A new exchange, before sasl_scram_start: the floor and cap of the iteration count the server
+// may ask for (0 selects 1 and 10000000; the cap at most 2147483647) and flags (0, or
+// SCRAM_RAW_PASSWORD: hash the password's own bytes when SASLprep refuses it, as PostgreSQL
+// does). 0, or E_ARG with all three buffers zeroed.
+@noabort(strict)
+export fun sasl_scram_init(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>,
+  ks: &mut Array<Secret<U8>, 128>, iter_min: U64, iter_max: U64, flags: U64): U64 =
+  scramInit(st, pb, ks, iter_min, iter_max, flags)
+
+// client-first into out; its length (at most 894). entropy: 18 to 64 fresh random bytes, never
+// used again; the client nonce is their base64. user: at most 255 bytes, empty for PostgreSQL
+// (which reads the name from its startup message). password: at most SCRAM_PASSWORD_MAX
+// bytes. gs2: SCRAM_GS2_N, SCRAM_GS2_Y, or SCRAM_GS2_P with cb_name (the channel-binding type,
+// 1 to 32 characters) and cb_data (1 to 64 bytes, computed by the TLS layer from this
+// connection: for tls-server-end-point the hash of the certificate the server sent on it);
+// both empty otherwise. Send SCRAM_MECH_PLUS with SCRAM_GS2_P only. The user name goes through
+// SASLprep first, then the password: both refuse with the same two codes.
+@noabort(strict)
+export fun sasl_scram_start(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>,
+  ks: &mut Array<Secret<U8>, 128>, out: &mut Bytes, entropy: &Bytes, user: &Bytes,
+  password: &Slice<Secret<U8>>, gs2: U64, cb_name: &Bytes, cb_data: &Bytes): U64 =
+  scramStart(st, pb, ks, out, entropy, user, password, gs2, cb_name, cb_data)
+
+// Reads server-first (msg) and writes client-final into out; its length (at most 1212). The
+// nonce, salt and iteration count are checked, and out's space, before the password is used.
+@noabort(strict)
+export fun sasl_scram_server_first(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>,
+  ks: &mut Array<Secret<U8>, 128>, out: &mut Bytes, msg: &Bytes): U64 =
+  scramServerFirst(st, pb, ks, out, msg)
+
+// Reads server-final (msg): 0 when the server's signature matched, and only then. E_SERVER or
+// E_DOWNGRADE with ev = the offset and length in msg of the e= value (the server's text, for
+// a log after removing control characters; never a reason to behave differently); ev is
+// unchanged after any other result. E_SIGNATURE, E_MALFORMED, E_EXTENSION (an m= attribute
+// anywhere), E_STATE.
+@noabort(strict)
+export fun sasl_scram_server_final(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>,
+  ks: &mut Array<Secret<U8>, 128>, msg: &Bytes, ev: &mut Array<U64, 2>): U64 =
+  scramServerFinal(st, pb, ks, msg, ev)
+
+// The server proved it knows the password: st holds an exchange in phase PH_DONE, which only
+// a 0 from sasl_scram_server_final sets and any later call leaves. A client accepts
+// PostgreSQL's AuthenticationOk only then.
+@noabort(strict)
+export fun sasl_scram_verified(st: &Array<U64, 32>): Bool =
+  st[ST_MAGIC] == ST_MAGIC_V && st[ST_PHASE] == PH_DONE
+
+// 0, or the error that ended the exchange; E_STATE when st is not an exchange.
+@noabort(strict)
+export fun sasl_scram_error(st: &Array<U64, 32>): U64 =
+  if (st[ST_MAGIC] != ST_MAGIC_V) { E_STATE } else { st[ST_ERR] }
+
+// Erases an exchange. Call it on every exit, whatever the last result.
+@noabort(strict)
+export fun sasl_scram_wipe(st: &mut Array<U64, 32>, pb: &mut Array<U8, 4224>,
+  ks: &mut Array<Secret<U8>, 128>) {
+  st.fill(0u64)
+  pb.fill(0u8)
+  ks.fill(0u8)
+}
+
+// The sizes the signatures fix: v = st's words (32), pb's bytes (4224), ks's bytes (128), and
+// the longest client message (1212).
+@noabort(strict)
+export fun sasl_scram_state_size(v: &mut Array<U64, 4>) {
+  v[0] = ST_WORDS
+  v[1] = PB_BYTES
+  v[2] = KS_BYTES
+  v[3] = SCRAM_OUT_MAX
+}
+
+// ---- SASLprep -------------------------------------------------------------------------------
+
+// SASLprep of input into out; the length written. Printable ASCII is returned unchanged.
+// Checked in this order, the first failing check deciding: flags (0 for a stored string, a
+// password; SASLPREP_QUERY for a query, a user name; anything else E_ARG); the content
+// (E_PREP_PROHIBITED for a control character, E_PREP_NON_ASCII for a byte of 0x80 or above,
+// which needs the full profile); out's size (at least sasl_saslprep_out_max(the input's
+// length) bytes, else E_SPACE). Nothing is written on an error.
+@noabort(strict)
+export fun sasl_saslprep(out: &mut Slice<Secret<U8>>, input: &Slice<Secret<U8>>, flags: U64): U64 =
+  saslprepAscii(out, input, flags)
+
+// The bytes sasl_saslprep's out must hold for an input of n bytes: n, since only printable
+// ASCII is accepted and it comes back unchanged.
+@noabort(strict)
+export fun sasl_saslprep_out_max(n: U64): U64 = saslprepOutMax(n)

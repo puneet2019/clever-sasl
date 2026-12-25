@@ -1,0 +1,16 @@
+# Laws whose guard `clever laws --vacuity` sampling seldom or never makes false, with the
+# evidence that it can be false; tools/vacuity.sh reads it in tests/run.sh step 1. Add a line
+# only with its reason, after reading the law and its function.
+#   LAW bv (reason)          the solver must report `bv ok law LAW: the guard is false at ...`
+#   LAW witness=W (reason)   LAW must be proven in the same run (a witness never vouches for a
+#                            law that is only tested), and W, a law of src/laws.clvr, must be
+#                            proven or pass `clever test`
+phase_first_needs_ready bv (the guard is false only at ph = PH_READY, step = STEP_START, ok)
+phase_final_needs_first bv (the guard is false only at ph = PH_FIRST, step = STEP_SERVER_FIRST, ok)
+phase_done_needs_final bv (the guard is false only at ph = PH_FINAL, step = STEP_SERVER_FINAL, ok)
+final_success_needs_match bv (the guard is false only at ph = PH_FINAL, parsed = 0, sigOk)
+b64_group_canonical bv (the guard is false only when all four bytes of y are base64 characters)
+b64_pad1_canonical bv (false only for three base64 characters, zero pad bits, then "=")
+b64_pad2_canonical bv (false only for two base64 characters, zero pad bits, then "==")
+# Arrays are outside the solver's fragment, so this one needs a witness law (and its proof).
+nonce_must_extend witness=nonce_accepts_extension (false only for a printable extension)

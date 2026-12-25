@@ -1,0 +1,131 @@
+package sasl
+
+// Results, error codes, limits, options, and the layout of an exchange's state: st (public
+// words), pb (public bytes) and ks (secret bytes), all the caller's. docs/DESIGN.md "State".
+//
+// A function that returns a length returns an error as a value at or above SASL_ERR =
+// 2^64 - 256: lengths are far below. The low byte is the code. Every code but E_SPACE ends the
+// exchange; E_SPACE is decided before any derivation and any write, leaves st, pb and ks as
+// they were, and the call can be repeated with a larger output.
+//
+// The guarded byte access at the end is clever-x509's: an out-of-range read gives 0 and an
+// out-of-range write does nothing, so no access depends for its safety on a buffer being as
+// large as the caller promised. The price: a wrong length check truncates silently instead of
+// trapping, so tests/run.sh runs one exchange at every maximum (the longest client-first,
+// client-final and AuthMessage). (From clever-x509.)
+
+// ---- results and error codes ----------------------------------------------------------------
+
+const SASL_ERR: U64 = 0xFFFF_FFFF_FFFF_FF00u64
+const E_ARG: U64 = 0xFFFF_FFFF_FFFF_FF01u64              // a bad argument
+const E_SPACE: U64 = 0xFFFF_FFFF_FFFF_FF02u64            // the output buffer is too small
+const E_ENTROPY: U64 = 0xFFFF_FFFF_FFFF_FF03u64          // entropy not 18 to 64 bytes
+const E_PREP_PROHIBITED: U64 = 0xFFFF_FFFF_FFFF_FF04u64  // SASLprep: a control character
+const E_PREP_NON_ASCII: U64 = 0xFFFF_FFFF_FFFF_FF05u64   // SASLprep: a byte of 0x80 or above
+const E_MALFORMED: U64 = 0xFFFF_FFFF_FFFF_FF10u64        // grammar, order or length broken
+const E_EXTENSION: U64 = 0xFFFF_FFFF_FFFF_FF11u64        // m= in server-first or server-final
+const E_NONCE: U64 = 0xFFFF_FFFF_FFFF_FF12u64            // r= does not extend our nonce
+const E_SALT: U64 = 0xFFFF_FFFF_FFFF_FF13u64             // s= empty, not canonical, too long
+const E_ITERATIONS: U64 = 0xFFFF_FFFF_FFFF_FF14u64       // i= is not a posit-number
+const E_ITER_RANGE: U64 = 0xFFFF_FFFF_FFFF_FF15u64       // i= outside the floor and cap
+const E_SERVER: U64 = 0xFFFF_FFFF_FFFF_FF16u64           // server-final is e=
+const E_DOWNGRADE: U64 = 0xFFFF_FFFF_FFFF_FF17u64        // e=server-does-support-channel-binding
+const E_SIGNATURE: U64 = 0xFFFF_FFFF_FFFF_FF18u64        // v= is not the ServerSignature
+const E_STATE: U64 = 0xFFFF_FFFF_FFFF_FF20u64            // not a state, or a call out of order
+
+inline fun isErr(r: U64): Bool = r >= SASL_ERR
+
+// ---- limits ---------------------------------------------------------------------------------
+
+const SCRAM_ENTROPY_MIN: U64 = 18u64                     // bytes; the nonce is 24 characters
+const SCRAM_ENTROPY_MAX: U64 = 64u64                     // bytes; 88 characters
+const SCRAM_USER_MAX: U64 = 255u64                       // user name bytes, before escaping
+const SCRAM_PASSWORD_MAX: U64 = 0x1FFF_FFFF_FFFF_FFFFu64  // SHA-256's limit, 2^61 - 1 bytes
+const SCRAM_CB_NAME_MAX: U64 = 32u64                     // cb-name characters
+const SCRAM_CB_DATA_MAX: U64 = 64u64                     // channel-binding bytes
+const SCRAM_SERVER_FIRST_MAX: U64 = 2048u64              // server-first bytes
+const SCRAM_SERVER_FINAL_MAX: U64 = 512u64               // server-final bytes
+const SCRAM_NONCE_MAX: U64 = 1024u64                     // combined nonce characters
+const SCRAM_SALT_MAX: U64 = 1024u64                      // decoded salt bytes
+const SCRAM_SALT_TEXT_MAX: U64 = 1368u64                 // s= characters, checked before decoding
+const SCRAM_ITER_LIMIT: U64 = 0x7FFF_FFFFu64             // 2^31 - 1: no larger count is read
+const SCRAM_ITER_MIN: U64 = 1u64                         // the default floor
+const SCRAM_ITER_MAX: U64 = 10000000u64                  // the default cap
+const SCRAM_OUT_MAX: U64 = 1212u64                       // the longest client-first or client-final
+
+// The mechanism names (RFC 7677 §3; RFC 5802 §4). A client sends SCRAM_MECH_PLUS with
+// SCRAM_GS2_P and only then, and SCRAM_MECH with SCRAM_GS2_N or SCRAM_GS2_Y.
+const SCRAM_MECH: Array<U8, 13> = [83, 67, 82, 65, 77, 45, 83, 72, 65, 45, 50, 53, 54]
+const SCRAM_MECH_PLUS: Array<U8, 18> = [83, 67, 82, 65, 77, 45, 83, 72, 65, 45, 50, 53, 54, 45, 80,
+  76, 85, 83]
+
+// ---- options --------------------------------------------------------------------------------
+
+const SCRAM_GS2_N: U64 = 0u64          // "n,,": no channel binding
+const SCRAM_GS2_Y: U64 = 1u64          // "y,,": supported, but the server offered no -PLUS
+const SCRAM_GS2_P: U64 = 2u64          // "p=<cb_name>,,": cb_data from this TLS connection
+const SCRAM_RAW_PASSWORD: U64 = 4u64   // sasl_scram_init: the password's bytes if SASLprep refuses
+const SASLPREP_QUERY: U64 = 1u64       // sasl_saslprep: a query (unassigned code points allowed)
+
+// ---- phases ---------------------------------------------------------------------------------
+
+internal const PH_READY: U64 = 1u64            // after sasl_scram_init
+internal const PH_FIRST: U64 = 2u64            // client-first written, server-first awaited
+internal const PH_FINAL: U64 = 3u64            // client-final written, server-final awaited
+internal const PH_DONE: U64 = 4u64             // the server's signature matched
+internal const PH_FAILED: U64 = 5u64           // ended by an error; ks is zero
+internal const STEP_START: U64 = 1u64          // sasl_scram_start
+internal const STEP_SERVER_FIRST: U64 = 2u64   // sasl_scram_server_first
+internal const STEP_SERVER_FINAL: U64 = 3u64   // sasl_scram_server_final
+
+// ---- the state: st, ST_WORDS public words ---------------------------------------------------
+
+const ST_WORDS: U64 = 32u64
+internal const ST_MAGIC: U64 = 0u64                         // ST_MAGIC_V after sasl_scram_init
+internal const ST_PHASE: U64 = 1u64                         // PH_*
+internal const ST_ERR: U64 = 2u64                           // 0, or the error that ended it
+internal const ST_FLAGS: U64 = 3u64                         // sasl_scram_init's flags
+internal const ST_ITER_MIN: U64 = 4u64                      // the floor
+internal const ST_ITER_MAX: U64 = 5u64                      // the cap
+internal const ST_GS2: U64 = 6u64                           // SCRAM_GS2_*
+internal const ST_GS2_LEN: U64 = 7u64                       // the GS2 header at PB_CBIND
+internal const ST_CBIND_LEN: U64 = 8u64                     // the header and the binding data
+internal const ST_BARE_LEN: U64 = 9u64                      // client-first-bare at PB_AUTH
+internal const ST_NONCE_AT: U64 = 10u64                     // the client nonce in pb
+internal const ST_NONCE_LEN: U64 = 11u64                    // its characters
+internal const ST_AUTH_LEN: U64 = 12u64                     // the AuthMessage at PB_AUTH
+internal const ST_ITER: U64 = 13u64                         // the server's iteration count
+internal const ST_SALT_LEN: U64 = 14u64                     // the decoded salt's bytes
+internal const ST_MAGIC_V: U64 = 0x7361_736C_636C_7631u64   // "saslclv1"
+
+// ---- pb: PB_BYTES public bytes --------------------------------------------------------------
+
+const PB_BYTES: U64 = 4224u64
+internal const PB_CBIND: U64 = 0u64        // the GS2 header, then the channel-binding data (<= 100)
+internal const PB_AUTH: U64 = 128u64       // the AuthMessage (RFC 5802 §3)
+internal const PB_AUTH_MAX: U64 = 4096u64  // the longest AuthMessage is 4073 bytes
+
+// ---- ks: KS_BYTES secret bytes --------------------------------------------------------------
+
+const KS_BYTES: U64 = 128u64
+internal const KS_PASSWORD: U64 = 0u64     // the password's HMAC key (2 SHA-256 states), 64 bytes
+internal const KS_SERVER_KEY: U64 = 64u64  // ServerKey, server-first to server-final
+
+// ---- guarded byte access --------------------------------------------------------------------
+
+internal inline fun rd8(b: &Bytes, at: U64): U64 = if (at < b.len) { b[at].toU64() } else { 0u64 }
+internal inline fun wr8(b: &mut Bytes, at: U64, v: U64) { if (at < b.len) { b[at] = v.truncU8() } }
+
+// a[at, at + n) == b[from, from + n), both ranges inside their buffers
+internal fun bytesEq(a: &Bytes, at: U64, b: &Bytes, from: U64, n: U64): Bool {
+  if (at > a.len || n > a.len - at || from > b.len || n > b.len - from) { return false }
+  for (i in 0u64 until n) { if (a[at +% i] != b[from +% i]) { return false } }
+  true
+}
+
+// dst[at, at + n) = src[from, from + n) when both ranges are inside their buffers
+internal fun copyIn(dst: &mut Bytes, at: U64, src: &Bytes, from: U64, n: U64): Bool {
+  if (at > dst.len || n > dst.len - at || from > src.len || n > src.len - from) { return false }
+  dst.sub(at, n).copyFrom(src.sub(from, n))
+  true
+}

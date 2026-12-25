@@ -1,0 +1,736 @@
+# SASLprep (RFC 4013, a profile of RFC 3454) test vectors for clever-sasl.
+# Format: '#' comment lines; records separated by a blank line; each record is 'key = value' lines (split at the FIRST '=', strip spaces;
+# an empty value is written 'key =' with nothing after the sign). Hex is lower-case without separators, except input_cp.
+# Fields:
+#   input_cp    code points of the input in hex, upper case, separated by single spaces ('none' when the input is not UTF-8)
+#   input_utf8  the same input as UTF-8 bytes in hex ('none' when it has no UTF-8 form, e.g. a lone surrogate)
+#   covers      the table or rule this record exercises (names are RFC 3454 table names)
+#   stored      result for a STORED string (RFC 3454 section 7: unassigned code points MUST NOT occur): 'ok:<UTF-8 hex of the output>' or 'refuse:<reason>'
+#   query       result for a QUERY (RFC 3454 section 7: unassigned code points MAY occur): same notation
+#   pg          result of PostgreSQL's pg_saslprep() as released (src/common/saslprep.c on REL_19_STABLE; treats every input as stored; refuses an empty result;
+#               tests prohibited, unassigned and bidi on the mapped input BEFORE NFKC, unlike the RFC order below; master commit 16951c4e, unreleased, tests the output)
+#   profile_ambiguity = yes marks inputs on which the standards leave two readings; the record gives the reading of 'stored'/'query'
+#               (RFC 4013: Unicode 3.2 data) and of 'pg' separately.
+# Reasons: invalid-utf8, unassigned-A.1, prohibited-C.1.2 .. prohibited-C.9, bidi-randalcat-with-lcat (RFC 3454 section 6 rule 2),
+#   bidi-first-last (rule 3); pg uses coarser names: unassigned, prohibited, bidi, empty-result, invalid-utf8.
+# Order of steps (RFC 3454 section 2): map (B.1 to nothing, C.1.2 to U+0020), normalize (NFKC, Unicode 3.2), prohibit (C.1.2, C.2.1, C.2.2, C.3 .. C.9) on the OUTPUT, bidi check.
+# The unassigned check (A.1) is on the input; it cannot change with the order because NFKC output is assigned.
+# Provenance and the commands that re-check every record: README.md in this directory.
+
+name = rfc4013-ex1
+source = RFC 4013 section 3 example 1 (input and output from the RFC); python+pg agree; PostgreSQL's src/test/authentication/t/002_saslprep.pl uses the same strings
+covers = B.1
+input_cp = 0049 00AD 0058
+input_utf8 = 49c2ad58
+stored = ok:4958
+query = ok:4958
+pg = ok:4958
+note = SOFT HYPHEN mapped to nothing; output IX
+
+name = rfc4013-ex2
+source = RFC 4013 section 3 example 2 (input and output from the RFC); python+pg agree; PostgreSQL's src/test/authentication/t/002_saslprep.pl uses the same strings
+covers = none
+input_cp = 0075 0073 0065 0072
+input_utf8 = 75736572
+stored = ok:75736572
+query = ok:75736572
+pg = ok:75736572
+note = no transformation
+
+name = rfc4013-ex3
+source = RFC 4013 section 3 example 3 (input and output from the RFC); python+pg agree; PostgreSQL's src/test/authentication/t/002_saslprep.pl uses the same strings
+covers = none
+input_cp = 0055 0053 0045 0052
+input_utf8 = 55534552
+stored = ok:55534552
+query = ok:55534552
+pg = ok:55534552
+note = case preserved
+
+name = rfc4013-ex4
+source = RFC 4013 section 3 example 4 (input and output from the RFC); python+pg agree; PostgreSQL's src/test/authentication/t/002_saslprep.pl uses the same strings
+covers = NFKC
+input_cp = 00AA
+input_utf8 = c2aa
+stored = ok:61
+query = ok:61
+pg = ok:61
+note = output a (NFKC)
+
+name = rfc4013-ex5
+source = RFC 4013 section 3 example 5 (input and output from the RFC); python+pg agree; PostgreSQL's src/test/authentication/t/002_saslprep.pl uses the same strings
+covers = NFKC
+input_cp = 2168
+input_utf8 = e285a8
+stored = ok:4958
+query = ok:4958
+pg = ok:4958
+note = output IX (NFKC); equals ex1 output
+
+name = rfc4013-ex6
+source = RFC 4013 section 3 example 6 (input and output from the RFC); python+pg agree; PostgreSQL's src/test/authentication/t/002_saslprep.pl uses the same strings
+covers = C.2.1
+input_cp = 0007
+input_utf8 = 07
+stored = refuse:prohibited-C.2.1
+query = refuse:prohibited-C.2.1
+pg = refuse:prohibited
+note = Error - prohibited character
+
+name = rfc4013-ex7
+source = RFC 4013 section 3 example 7 (input and output from the RFC); python+pg agree; PostgreSQL's src/test/authentication/t/002_saslprep.pl uses the same strings
+covers = bidi
+input_cp = 0627 0031
+input_utf8 = d8a731
+stored = refuse:bidi-first-last
+query = refuse:bidi-first-last
+pg = refuse:bidi
+note = Error - bidirectional check (RandALCat first, but last is not)
+
+name = empty
+source = python+pg
+covers = empty
+input_cp =
+input_utf8 =
+stored = ok:
+query = ok:
+pg = refuse:empty-result
+note = empty input. RFC: empty output. PostgreSQL refuses an empty result (saslprep.c: 'don't allow empty password')
+
+name = ascii-printable
+source = python+pg
+covers = ascii
+input_cp = 0070 0065 006E 0063 0069 006C 0020 0031 0032 0033 007E 0021
+input_utf8 = 70656e63696c203132337e21
+stored = ok:70656e63696c203132337e21
+query = ok:70656e63696c203132337e21
+pg = ok:70656e63696c203132337e21
+note = printable ASCII incl. space passes unchanged
+
+name = map-nbsp
+source = python+pg
+covers = C.1.2
+input_cp = 0061 00A0 0062
+input_utf8 = 61c2a062
+stored = ok:612062
+query = ok:612062
+pg = ok:612062
+note = NO-BREAK SPACE mapped to U+0020
+
+name = map-ideographic-space
+source = python+pg
+covers = C.1.2
+input_cp = 0061 3000 0062
+input_utf8 = 61e3808062
+stored = ok:612062
+query = ok:612062
+pg = ok:612062
+note = U+3000 mapped to U+0020
+
+name = map-en-quad-range
+source = python+pg
+covers = C.1.2
+input_cp = 0061 2003 2009 0062
+input_utf8 = 61e28083e2808962
+stored = ok:61202062
+query = ok:61202062
+pg = ok:61202062
+note = U+2000..U+200B range members mapped to U+0020 each
+
+name = map-b1-feff
+source = python+pg
+covers = B.1
+input_cp = 0061 FEFF 0062
+input_utf8 = 61efbbbf62
+stored = ok:6162
+query = ok:6162
+pg = ok:6162
+note = ZERO WIDTH NO-BREAK SPACE mapped to nothing
+
+name = map-b1-variation-selector
+source = python+pg
+covers = B.1
+input_cp = 0061 FE0F 0062
+input_utf8 = 61efb88f62
+stored = ok:6162
+query = ok:6162
+pg = ok:6162
+note = VARIATION SELECTOR-16 mapped to nothing
+
+name = map-b1-cgj
+source = python+pg
+covers = B.1
+input_cp = 0061 034F 0062
+input_utf8 = 61cd8f62
+stored = ok:6162
+query = ok:6162
+pg = ok:6162
+note = COMBINING GRAPHEME JOINER mapped to nothing
+
+name = map-b1-zwnj
+source = python+pg
+covers = B.1 (also C.2.2)
+input_cp = 0061 200C 0062
+input_utf8 = 61e2808c62
+stored = ok:6162
+query = ok:6162
+pg = ok:6162
+note = U+200C is in B.1 and in C.2.2; mapped first, so it is removed and never prohibited
+
+name = map-200b-both-tables
+source = python+pg
+covers = B.1 and C.1.2
+input_cp = 0061 200B 0062
+input_utf8 = 61e2808b62
+stored = ok:612062
+query = ok:612062
+pg = ok:612062
+profile_ambiguity = yes
+note = U+200B is in both B.1 and C.1.2. profile_ambiguity: RFC 4013 2.1 lists both mappings with no order. C.1.2 first gives U+0020 (this vector, PostgreSQL saslprep.c order and Python stringprep order used here); dropping B.1 first gives nothing. Server hashes with its own preparation
+
+name = map-only-soft-hyphen
+source = python+pg
+covers = B.1, empty result
+input_cp = 00AD
+input_utf8 = c2ad
+stored = ok:
+query = ok:
+pg = refuse:empty-result
+note = result empty after mapping. RFC: empty output. PostgreSQL refuses
+
+name = nfkc-ligature-fi
+source = python+pg
+covers = NFKC
+input_cp = FB01
+input_utf8 = efac81
+stored = ok:6669
+query = ok:6669
+pg = ok:6669
+note = LATIN SMALL LIGATURE FI -> fi
+
+name = nfkc-fullwidth
+source = python+pg
+covers = NFKC
+input_cp = FF21 FF11
+input_utf8 = efbca1efbc91
+stored = ok:4131
+query = ok:4131
+pg = ok:4131
+note = FULLWIDTH A, FULLWIDTH 1 -> A1
+
+name = nfkc-compose
+source = python+pg
+covers = NFKC
+input_cp = 0041 030A
+input_utf8 = 41cc8a
+stored = ok:c385
+query = ok:c385
+pg = ok:c385
+note = A + COMBINING RING ABOVE -> U+00C5
+
+name = nfkc-ohm
+source = python+pg
+covers = NFKC
+input_cp = 2126
+input_utf8 = e284a6
+stored = ok:cea9
+query = ok:cea9
+pg = ok:cea9
+note = OHM SIGN -> GREEK CAPITAL OMEGA U+03A9
+
+name = nfkc-nbsp-then-compat
+source = python+pg
+covers = C.1.2 then NFKC
+input_cp = 00A0 2168
+input_utf8 = c2a0e285a8
+stored = ok:204958
+query = ok:204958
+pg = ok:204958
+note = NBSP -> space, ROMAN NUMERAL NINE -> IX
+
+name = prohibit-c21-nul
+source = python+pg
+covers = C.2.1
+input_cp = 0000
+input_utf8 = 00
+stored = refuse:prohibited-C.2.1
+query = refuse:prohibited-C.2.1
+pg = refuse:prohibited
+note = NUL
+
+name = prohibit-c21-us
+source = python+pg
+covers = C.2.1
+input_cp = 001F
+input_utf8 = 1f
+stored = refuse:prohibited-C.2.1
+query = refuse:prohibited-C.2.1
+pg = refuse:prohibited
+note = U+001F
+
+name = prohibit-c21-del
+source = python+pg
+covers = C.2.1
+input_cp = 007F
+input_utf8 = 7f
+stored = refuse:prohibited-C.2.1
+query = refuse:prohibited-C.2.1
+pg = refuse:prohibited
+note = DELETE
+
+name = prohibit-c21-tab
+source = python+pg
+covers = C.2.1
+input_cp = 0009
+input_utf8 = 09
+stored = refuse:prohibited-C.2.1
+query = refuse:prohibited-C.2.1
+pg = refuse:prohibited
+note = TAB is a control character, not a space: refused
+
+name = prohibit-c22-0080
+source = python+pg
+covers = C.2.2
+input_cp = 0080
+input_utf8 = c280
+stored = refuse:prohibited-C.2.2
+query = refuse:prohibited-C.2.2
+pg = refuse:prohibited
+note = first C1 control
+
+name = prohibit-c22-2028
+source = python+pg
+covers = C.2.2
+input_cp = 0061 2028 0062
+input_utf8 = 61e280a862
+stored = refuse:prohibited-C.2.2
+query = refuse:prohibited-C.2.2
+pg = refuse:prohibited
+note = LINE SEPARATOR
+
+name = prohibit-c22-070f
+source = python+pg
+covers = C.2.2
+input_cp = 070F
+input_utf8 = dc8f
+stored = refuse:prohibited-C.2.2
+query = refuse:prohibited-C.2.2
+pg = refuse:prohibited
+note = SYRIAC ABBREVIATION MARK
+
+name = prohibit-c3-e000
+source = python+pg
+covers = C.3
+input_cp = E000
+input_utf8 = ee8080
+stored = refuse:prohibited-C.3
+query = refuse:prohibited-C.3
+pg = refuse:prohibited
+note = private use, BMP
+
+name = prohibit-c3-f0000
+source = python+pg
+covers = C.3
+input_cp = F0000
+input_utf8 = f3b08080
+stored = refuse:prohibited-C.3
+query = refuse:prohibited-C.3
+pg = refuse:prohibited
+note = private use, plane 15
+
+name = prohibit-c4-fdd0
+source = python+pg
+covers = C.4
+input_cp = FDD0
+input_utf8 = efb790
+stored = refuse:prohibited-C.4
+query = refuse:prohibited-C.4
+pg = refuse:prohibited
+note = non-character
+
+name = prohibit-c4-ffff
+source = python+pg
+covers = C.4
+input_cp = FFFF
+input_utf8 = efbfbf
+stored = refuse:prohibited-C.4
+query = refuse:prohibited-C.4
+pg = refuse:prohibited
+note = non-character
+
+name = prohibit-c4-1fffe
+source = python+pg
+covers = C.4
+input_cp = 1FFFE
+input_utf8 = f09fbfbe
+stored = refuse:prohibited-C.4
+query = refuse:prohibited-C.4
+pg = refuse:prohibited
+note = non-character, plane 1
+
+name = prohibit-c5-d800
+source = python+pg
+covers = C.5
+input_cp = D800
+input_utf8 = none
+stored = refuse:prohibited-C.5
+query = refuse:prohibited-C.5
+pg = refuse:invalid-utf8
+note = lone surrogate; has no UTF-8 form (input_utf8 is none). PostgreSQL takes bytes; the only byte form, eda080, is invalid UTF-8 there (record invalid-utf8-surrogate)
+
+name = prohibit-c6-fff9
+source = python+pg
+covers = C.6
+input_cp = FFF9
+input_utf8 = efbfb9
+stored = refuse:prohibited-C.2.2
+query = refuse:prohibited-C.2.2
+pg = refuse:prohibited
+note = INTERLINEAR ANNOTATION ANCHOR
+
+name = prohibit-c7-2ff0
+source = python+pg
+covers = C.7
+input_cp = 2FF0
+input_utf8 = e2bfb0
+stored = refuse:prohibited-C.7
+query = refuse:prohibited-C.7
+pg = refuse:prohibited
+note = IDEOGRAPHIC DESCRIPTION CHARACTER LEFT TO RIGHT
+
+name = prohibit-c8-200e
+source = python+pg
+covers = C.8
+input_cp = 200E
+input_utf8 = e2808e
+stored = refuse:prohibited-C.8
+query = refuse:prohibited-C.8
+pg = refuse:prohibited
+note = LEFT-TO-RIGHT MARK
+
+name = prohibit-c8-202a
+source = python+pg
+covers = C.8
+input_cp = 202A
+input_utf8 = e280aa
+stored = refuse:prohibited-C.8
+query = refuse:prohibited-C.8
+pg = refuse:prohibited
+note = LEFT-TO-RIGHT EMBEDDING
+
+name = prohibit-c8-206a
+source = python+pg
+covers = C.8
+input_cp = 206A
+input_utf8 = e281aa
+stored = refuse:prohibited-C.2.2
+query = refuse:prohibited-C.2.2
+pg = refuse:prohibited
+note = INHIBIT SYMMETRIC SWAPPING
+
+name = prohibit-output-only-0340
+source = python+pg
+covers = C.8 (checked on the output)
+input_cp = 0340
+input_utf8 = cd80
+stored = ok:cc80
+query = ok:cc80
+pg = refuse:prohibited
+profile_ambiguity = yes
+note = profile_ambiguity: U+0340 and U+0341 are in C.8, but NFKC maps them to U+0300 and U+0301, which are not prohibited. RFC 3454 section 2 (and RFC 4013 verified erratum 1812) check the output after normalisation, so the input is accepted (stored, query). Released PostgreSQL checks the mapped input and refuses it, so libpq hashes the raw bytes cd80 (pg); PostgreSQL master accepts it. These are the only two such code points among the prohibited tables
+
+name = prohibit-c9-e0001
+source = python+pg
+covers = C.9
+input_cp = E0001
+input_utf8 = f3a08081
+stored = refuse:prohibited-C.9
+query = refuse:prohibited-C.9
+pg = refuse:prohibited
+note = LANGUAGE TAG
+
+name = prohibit-c9-e0020
+source = python+pg
+covers = C.9
+input_cp = E0020
+input_utf8 = f3a080a0
+stored = refuse:prohibited-C.9
+query = refuse:prohibited-C.9
+pg = refuse:prohibited
+note = TAG SPACE
+
+name = unassigned-0221
+source = python+pg
+covers = A.1
+input_cp = 0221
+input_utf8 = c8a1
+stored = refuse:unassigned-A.1
+query = ok:c8a1
+pg = refuse:unassigned
+note = assigned in Unicode 4.0, unassigned in 3.2: stored refuses, query passes it through unchanged. PostgreSQL treats every input as stored
+
+name = unassigned-0378
+source = python+pg
+covers = A.1
+input_cp = 0061 0062 0378
+input_utf8 = 6162cdb8
+stored = refuse:unassigned-A.1
+query = ok:6162cdb8
+pg = refuse:unassigned
+note = unassigned in every version so far
+
+name = unassigned-1f600
+source = python+pg
+covers = A.1
+input_cp = 1F600
+input_utf8 = f09f9880
+stored = refuse:unassigned-A.1
+query = ok:f09f9880
+pg = refuse:unassigned
+note = emoji, assigned after 3.2: stored refuses; query passes it through
+
+name = unassigned-e0000
+source = python+pg
+covers = A.1
+input_cp = E0000
+input_utf8 = f3a08080
+stored = refuse:unassigned-A.1
+query = ok:f3a08080
+pg = refuse:unassigned
+note = A.1 includes U+E0000; query passes it (not in C.9, which starts at U+E0001)
+
+name = bidi-hebrew-ok
+source = python+pg
+covers = bidi
+input_cp = 05D0 05D1
+input_utf8 = d790d791
+stored = ok:d790d791
+query = ok:d790d791
+pg = ok:d790d791
+note = only RandALCat characters: allowed
+
+name = bidi-arabic-digit-arabic-ok
+source = python+pg
+covers = bidi
+input_cp = 0627 0031 0628
+input_utf8 = d8a731d8a8
+stored = ok:d8a731d8a8
+query = ok:d8a731d8a8
+pg = ok:d8a731d8a8
+note = RFC 3454 section 6: aleph 1 beh is allowed
+
+name = bidi-lcat-mixed
+source = python+pg
+covers = bidi (rule 2)
+input_cp = 0627 0061 0628
+input_utf8 = d8a761d8a8
+stored = refuse:bidi-randalcat-with-lcat
+query = refuse:bidi-randalcat-with-lcat
+pg = refuse:bidi
+note = RandALCat with LCat 'a': refused
+
+name = bidi-last-not-randal
+source = python+pg
+covers = bidi (rule 3)
+input_cp = 05D0 0031
+input_utf8 = d79031
+stored = refuse:bidi-first-last
+query = refuse:bidi-first-last
+pg = refuse:bidi
+note = last character EN: refused
+
+name = bidi-first-not-randal
+source = python+pg
+covers = bidi (rule 3)
+input_cp = 0031 05D0
+input_utf8 = 31d790
+stored = refuse:bidi-first-last
+query = refuse:bidi-first-last
+pg = refuse:bidi
+note = first character EN: refused
+
+name = bidi-single-arabic-ok
+source = python+pg
+covers = bidi
+input_cp = 0627
+input_utf8 = d8a7
+stored = ok:d8a7
+query = ok:d8a7
+pg = ok:d8a7
+note = single RandALCat: allowed
+
+name = nfkc-version-2f868
+source = python+pg, routes differ by design (Unicode 3.2 versus current normalisation)
+covers = NFKC, Unicode 3.2 vs current
+input_cp = 2F868
+input_utf8 = f0afa1a8
+stored = ok:f0a18daa
+query = ok:f0a18daa
+pg = ok:e39bbc
+profile_ambiguity = yes
+note = profile_ambiguity: NFKC under Unicode 3.2 (RFC 4013 section 2) gives U+2136A; PostgreSQL's table (current Unicode) gives U+36FC. Five code points differ: U+2F868, U+2F874, U+2F91F, U+2F95F, U+2F9BF
+
+name = nfkc-version-2f874
+source = python+pg, routes differ by design (Unicode 3.2 versus current normalisation)
+covers = NFKC, Unicode 3.2 vs current
+input_cp = 2F874
+input_utf8 = f0afa1b4
+stored = ok:e5bcb3
+query = ok:e5bcb3
+pg = ok:e5bd93
+profile_ambiguity = yes
+note = profile_ambiguity: 3.2 gives U+5F33, PostgreSQL U+5F53
+
+name = invalid-utf8-lone-continuation
+source = python (single)
+covers = UTF-8 validity
+input_cp = none
+input_utf8 = 618062
+stored = refuse:invalid-utf8
+query = refuse:invalid-utf8
+pg = refuse:invalid-utf8
+note = 0x80 is a continuation byte with no lead byte. pg value is from reading saslprep.c (SASLPREP_INVALID_UTF8 when pg_utf8_string_len < 0), not executed
+
+name = invalid-utf8-truncated
+source = python (single)
+covers = UTF-8 validity
+input_cp = none
+input_utf8 = 61c3
+stored = refuse:invalid-utf8
+query = refuse:invalid-utf8
+pg = refuse:invalid-utf8
+note = lead byte 0xC3 at the end. pg value is from reading saslprep.c (SASLPREP_INVALID_UTF8 when pg_utf8_string_len < 0), not executed
+
+name = invalid-utf8-overlong
+source = python (single)
+covers = UTF-8 validity
+input_cp = none
+input_utf8 = c0af
+stored = refuse:invalid-utf8
+query = refuse:invalid-utf8
+pg = refuse:invalid-utf8
+note = overlong encoding of U+002F. pg value is from reading saslprep.c (SASLPREP_INVALID_UTF8 when pg_utf8_string_len < 0), not executed
+
+name = invalid-utf8-surrogate
+source = python (single)
+covers = UTF-8 validity
+input_cp = none
+input_utf8 = eda080
+stored = refuse:invalid-utf8
+query = refuse:invalid-utf8
+pg = refuse:invalid-utf8
+note = UTF-8 form of U+D800. pg value is from reading saslprep.c (SASLPREP_INVALID_UTF8 when pg_utf8_string_len < 0), not executed
+
+name = invalid-utf8-latin1-a-ordinal
+source = python (single)
+covers = UTF-8 validity
+input_cp = none
+input_utf8 = aa
+stored = refuse:invalid-utf8
+query = refuse:invalid-utf8
+pg = refuse:invalid-utf8
+note = ISO 8859-1 'a' ordinal (RFC 4013 ex4 comment says: input in ISO 8859-1); bare 0xAA is not UTF-8. pg value is from reading saslprep.c (SASLPREP_INVALID_UTF8 when pg_utf8_string_len < 0), not executed
+
+name = nfkc-compat-00bd
+source = python+pg
+covers = NFKC (compatibility decomposition)
+input_cp = 00BD
+input_utf8 = c2bd
+stored = ok:31e2818432
+query = ok:31e2818432
+pg = ok:31e2818432
+note = VULGAR FRACTION ONE HALF U+00BD (RFC 5802 section 3 informative note). NFKC decomposes U+00BD to U+0031 U+2044 U+0032 (digit one, FRACTION SLASH, digit two); NFC would leave it unchanged. No prohibited table or bidi rule applies, so both orders agree
+
+name = nfkc-compat-00b4
+source = python+pg
+covers = NFKC (compatibility decomposition)
+input_cp = 00B4
+input_utf8 = c2b4
+stored = ok:20cc81
+query = ok:20cc81
+pg = ok:20cc81
+note = ACUTE ACCENT U+00B4 (RFC 5802 section 3 informative note). NFKC decomposes U+00B4 to U+0020 U+0301 (space, combining acute); NFC would leave it unchanged. The space comes from normalisation, not from the C.1.2 mapping step, and U+0020 is not prohibited (C.1.1 is not in the profile), so the result is a two-character string. Both orders agree
+
+name = bidi-order-fb1d
+source = python+pg
+covers = NFKC changes bidi class (RFC order vs released PostgreSQL)
+input_cp = FB1D
+input_utf8 = efac9d
+stored = refuse:bidi-first-last
+query = refuse:bidi-first-last
+pg = ok:d799d6b4
+profile_ambiguity = yes
+note = HEBREW LETTER YOD WITH HIRIQ U+FB1D (presentation form). profile_ambiguity: NFKC gives U+05D9 U+05B4 (yod, hiriq). The output ends in a combining mark, which is not RandALCat, so the RFC order (bidi on the output, rule 3) refuses it. Released PostgreSQL tests the mapped input, where U+FB1D is RandALCat and the only character, accepts it and returns the NFKC string d799d6b4. One of the Hebrew presentation forms where the two orders differ (README.md, Provenance)
+
+name = bidi-order-fb2a
+source = python+pg
+covers = NFKC changes bidi class (RFC order vs released PostgreSQL)
+input_cp = FB2A
+input_utf8 = efacaa
+stored = refuse:bidi-first-last
+query = refuse:bidi-first-last
+pg = ok:d7a9d781
+profile_ambiguity = yes
+note = HEBREW LETTER SHIN WITH SHIN DOT U+FB2A (presentation form). profile_ambiguity: NFKC gives U+05E9 U+05C1 (shin, shin dot), which ends in a combining mark: refused by the RFC order (rule 3), accepted by released PostgreSQL (d7a9d781). Same mechanism as bidi-order-fb1d
+
+name = nfkc-arabic-fb50
+source = python+pg
+covers = NFKC changes the code point, bidi class stays RandALCat
+input_cp = FB50
+input_utf8 = efad90
+stored = ok:d9b1
+query = ok:d9b1
+pg = ok:d9b1
+note = ARABIC LETTER ALEF WASLA ISOLATED FORM U+FB50 (presentation form). NFKC gives U+0671 (ARABIC LETTER ALEF WASLA), still RandALCat, first and last. Both orders accept it and return the same string; the record shows that an Arabic presentation form whose NFKC stays RandALCat is not one of the 52 divergent code points
+
+name = nfkc-arabic-fe8d
+source = python+pg
+covers = NFKC changes the code point, bidi class stays RandALCat
+input_cp = FE8D
+input_utf8 = efba8d
+stored = ok:d8a7
+query = ok:d8a7
+pg = ok:d8a7
+note = ARABIC LETTER ALEF ISOLATED FORM U+FE8D (presentation form). NFKC gives U+0627 (ARABIC LETTER ALEF), still RandALCat. Both orders accept it and return the same string, as for nfkc-arabic-fb50
+
+name = bidi-order-05d0-fb1d
+source = python+pg
+covers = NFKC changes bidi class of the last character (RFC order vs released PostgreSQL)
+input_cp = 05D0 FB1D
+input_utf8 = d790efac9d
+stored = refuse:bidi-first-last
+query = refuse:bidi-first-last
+pg = ok:d790d799d6b4
+profile_ambiguity = yes
+note = HEBREW LETTER ALEF then YOD WITH HIRIQ U+05D0 U+FB1D (multi-character). profile_ambiguity: NFKC gives U+05D0 U+05D9 U+05B4; the last character is a combining mark, so the RFC order refuses (rule 3). Released PostgreSQL sees RandALCat first and last on its input and accepts, returning d790d799d6b4
+
+name = bidi-order-2135-05d1
+source = python+pg
+covers = NFKC changes bidi class from LCat to RandALCat (RFC order vs released PostgreSQL)
+input_cp = 2135 05D1
+input_utf8 = e284b5d791
+stored = ok:d790d791
+query = ok:d790d791
+pg = refuse:bidi
+profile_ambiguity = yes
+note = ALEF SYMBOL U+2135 then HEBREW LETTER BET U+05D1 (multi-character). profile_ambiguity: U+2135 is LCat (D.2) and NFKC maps it to U+05D0 (RandALCat). The RFC order checks the output U+05D0 U+05D1, only RandALCat, and accepts. Released PostgreSQL checks the mapped input, finds LCat with RandALCat (rule 2) and refuses, so libpq hashes the raw bytes. The only vector where the released order refuses and the RFC order accepts for a bidi reason; a multi-character case, outside the scan of single code points (README.md, Provenance)
+
+name = bidi-mixed-hebrew-latin
+source = python+pg
+covers = bidi (rule 2)
+input_cp = 05E9 05DC 05D5 05DD 0020 0061 0062 0063
+input_utf8 = d7a9d79cd795d79d20616263
+stored = refuse:bidi-randalcat-with-lcat
+query = refuse:bidi-randalcat-with-lcat
+pg = refuse:bidi
+note = Hebrew word, SPACE, Latin word (U+05E9 U+05DC U+05D5 U+05DD U+0020 U+0061 U+0062 U+0063). RandALCat characters together with LCat letters 'abc': refused by rule 2 in both orders. The first and last characters also differ (last is LCat) but rule 2 is the one reported
+
+name = bidi-rtl-phrase-ok
+source = python+pg
+covers = bidi
+input_cp = 05E9 05DC 05D5 05DD 0020 05E2 05D5 05DC 05DD
+input_utf8 = d7a9d79cd795d79d20d7a2d795d79cd79d
+stored = ok:d7a9d79cd795d79d20d7a2d795d79cd79d
+query = ok:d7a9d79cd795d79d20d7a2d795d79cd79d
+pg = ok:d7a9d79cd795d79d20d7a2d795d79cd79d
+note = two Hebrew words with a SPACE between (U+05E9 U+05DC U+05D5 U+05DD U+0020 U+05E2 U+05D5 U+05DC U+05DD). only RandALCat characters and one neutral SPACE (not LCat); first and last are RandALCat: accepted in both orders and unchanged

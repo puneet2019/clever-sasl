@@ -1,0 +1,339 @@
+package sasl
+
+// The SCRAM messages a client writes and reads (RFC 5802 §7, with verified erratum 2651:
+// `c-nonce` and `s-nonce` are 1*printable). Parsers return offsets and lengths into the
+// caller's message and never copy it; writers write into the caller's buffers at an offset
+// and return the length, or an error with nothing written. docs/DESIGN.md "Messages".
+//
+// server-first is read in the order of RFC 5802 §5.1 ([m] r s i, then extensions), and its
+// checks run in this order, the first failing one deciding the result:
+//   1. longer than SCRAM_SERVER_FIRST_MAX, or empty                       E_MALFORMED
+//   2. the first attribute is m=                                          E_EXTENSION
+//   3. an attribute that is not ALPHA "=" (an empty value allowed here)   E_MALFORMED
+//   4. an m= anywhere                                                     E_EXTENSION
+//   5. r, s or i missing                                                  E_MALFORMED
+//   6. the first three are not r, s, i in that order                      E_MALFORMED
+//   7. an extension with an empty value or a NUL byte                     E_MALFORMED
+//   8. a nonce character not printable                                    E_NONCE
+//   9. the nonce does not start with ours                                 E_NONCE
+//  10. the nonce is ours and nothing more, or over SCRAM_NONCE_MAX        E_NONCE
+//  11. s= empty, over SCRAM_SALT_TEXT_MAX characters (before decoding),
+//      over SCRAM_SALT_MAX bytes by its length and padding (before
+//      decoding: 1368 characters hold 1024 to 1026 bytes), or not
+//      canonical base64                                                   E_SALT
+//  12. i= not a posit-number                                              E_ITERATIONS
+//  13. i= above 2^31 - 1, below the floor or above the cap                E_ITER_RANGE
+// An extension after i= is skipped: its text stays in the AuthMessage and is never read.
+// A helper's own code (b64Decode's E_MALFORMED or E_SPACE, iterValue's ITER_BAD) never
+// reaches a step's result: each is mapped to the code of its row here, so a long salt is
+// E_SALT and never the retryable E_SPACE.
+//
+// server-final: 1. longer than SCRAM_SERVER_FINAL_MAX, or empty, or an attribute that is not
+// ALPHA "=" value (value non-empty, no NUL): E_MALFORMED. 2. an attribute named m anywhere:
+// E_EXTENSION (RFC 5802 §5.1: a mandatory extension the receiver does not understand fails
+// the exchange; no other attribute is then interpreted, so `e=other-error,m=1` is E_EXTENSION
+// too). 3. e= first: E_SERVER (E_DOWNGRADE for e=server-does-support-channel-binding after a
+// "y" header). 4. a first attribute that is not v=: E_MALFORMED. 5. an e= later: E_SERVER.
+// 6. v= not canonical base64 of 32 bytes: E_MALFORMED. Any other extension after v= is
+// skipped. An empty e= value is E_MALFORMED (RFC 5802 §7: no server-error-value is empty);
+// E_DOWNGRADE needs the exact value after a "y,," header, and any other value, or the same
+// value after "n,," or "p=", is E_SERVER. The e= text is the server's and may hold control
+// characters: a caller sanitises it before logging.
+//
+// The scalar helpers that laws.clvr proves by `bv` (printable, the three lengths, iterDigit)
+// are single expressions without `return`.
+
+// ---- characters -----------------------------------------------------------------------------
+
+// RFC 5802 §7 `printable`: 0x21-0x2B and 0x2D-0x7E (printable ASCII but ",").
+internal fun printable(c: U8): Bool = c >= 0x21u8 && c <= 0x7Eu8 && c != 0x2Cu8
+
+// RFC 5234 ALPHA: an attribute name.
+internal fun alpha(c: U8): Bool = (c >= 0x41u8 && c <= 0x5Au8) || (c >= 0x61u8 && c <= 0x7Au8)
+
+// RFC 5802 §7 `cb-name` characters: ALPHA, DIGIT, "." and "-".
+internal fun cbNameChar(c: U8): Bool =
+  alpha(c) || (c >= 0x30u8 && c <= 0x39u8) || c == 0x2Eu8 || c == 0x2Du8
+
+// ---- user name and GS2 header ---------------------------------------------------------------
+
+// The length of u with "," sent as "=2C" and "=" as "=3D" (RFC 5802 §5.1 "n").
+internal fun userWireLen(u: &Bytes): U64 {
+  var n = u.len
+  for (i in 0u64 until u.len) {
+    val c = rd8(u, i)
+    if (c == 0x2Cu64 || c == 0x3Du64) { n = n +% 2u64 }
+  }
+  n
+}
+
+// Writes u escaped (userWireLen(u) bytes) to dst[at ..]; their number, or E_SPACE with
+// nothing written.
+internal fun writeUser(dst: &mut Bytes, at: U64, u: &Bytes): U64 {
+  val n = userWireLen(u)
+  if (at > dst.len || n > dst.len - at) { return E_SPACE }
+  var p = at
+  for (i in 0u64 until u.len) {
+    val c = rd8(u, i)
+    if (c == 0x2Cu64 || c == 0x3Du64) {
+      wr8(dst, p, 0x3Du64)                                                  // =
+      wr8(dst, p +% 1u64, if (c == 0x2Cu64) { 0x32u64 } else { 0x33u64 })  // 2C or 3D
+      wr8(dst, p +% 2u64, if (c == 0x2Cu64) { 0x43u64 } else { 0x44u64 })
+      p = p +% 3u64
+    } else {
+      wr8(dst, p, c)
+      p = p +% 1u64
+    }
+  }
+  n
+}
+
+// Writes the GS2 header for gs2 (SCRAM_GS2_N "n,,", SCRAM_GS2_Y "y,,", SCRAM_GS2_P
+// "p=" cbName ",,") to dst[at ..]; its length, or E_SPACE with nothing written.
+internal fun writeGs2(dst: &mut Bytes, at: U64, gs2: U64, cbName: &Bytes): U64 {
+  val n = if (gs2 == SCRAM_GS2_P) { cbName.len +% 4u64 } else { 3u64 }
+  if (at > dst.len || n > dst.len - at) { return E_SPACE }
+  if (gs2 == SCRAM_GS2_P) {
+    wr8(dst, at, 0x70u64)                                                   // p=
+    wr8(dst, at +% 1u64, 0x3Du64)
+    for (i in 0u64 until cbName.len) { wr8(dst, at +% 2u64 +% i, rd8(cbName, i)) }
+  } else {
+    wr8(dst, at, if (gs2 == SCRAM_GS2_Y) { 0x79u64 } else { 0x6Eu64 })     // y or n
+  }
+  wr8(dst, at +% n -% 2u64, 0x2Cu64)                                        // ,,
+  wr8(dst, at +% n -% 1u64, 0x2Cu64)
+  n
+}
+
+// ---- lengths --------------------------------------------------------------------------------
+
+// client-first: the GS2 header, "n=", the escaped user name, ",r=", the nonce.
+internal fun clientFirstLen(gs2Len: U64, userLen: U64, nonceLen: U64): U64 =
+  gs2Len +% 2u64 +% userLen +% 3u64 +% nonceLen
+
+// client-final: "c=", the base64 of cbindLen bytes, ",r=", the combined nonce, ",p=", the
+// 44 characters of the proof.
+internal fun clientFinalLen(cbindLen: U64, nonceLen: U64): U64 =
+  2u64 +% b64EncodedLen(cbindLen) +% 3u64 +% nonceLen +% 3u64 +% 44u64
+
+// The AuthMessage (RFC 5802 §3): client-first-bare "," server-first ","
+// client-final-without-proof.
+internal fun authLen(bareLen: U64, firstLen: U64, finalLen: U64): U64 =
+  bareLen +% 1u64 +% firstLen +% 1u64 +% finalLen
+
+// ---- the iteration count --------------------------------------------------------------------
+
+// Not a posit-number.
+internal const ITER_BAD: U64 = 0xFFFF_FFFF_FFFF_FFFFu64
+
+// One step of reading a decimal count: ITER_BAD when c is not a digit; acc unchanged when acc
+// is already above SCRAM_ITER_LIMIT (so no count of any length wraps to a small one); else
+// acc * 10 + the digit.
+internal fun iterDigit(acc: U64, c: U8): U64 =
+  if (c < 0x30u8 || c > 0x39u8) {
+    ITER_BAD
+  } else if (acc > SCRAM_ITER_LIMIT) {
+    acc
+  } else {
+    acc *% 10u64 +% (c -% 0x30u8).toU64()
+  }
+
+// The posit-number (RFC 5802 §7: %x31-39 *DIGIT) b[at, at + n): its value when it is at most
+// SCRAM_ITER_LIMIT, a value above SCRAM_ITER_LIMIT when it is larger, or ITER_BAD (empty, a
+// leading 0, a non-digit, or the range not inside b).
+internal fun iterValue(b: &Bytes, at: U64, n: U64): U64 {
+  if (at > b.len || n > b.len - at || n == 0u64 || rd8(b, at) == 0x30u64) { return ITER_BAD }
+  var acc = 0u64
+  for (i in 0u64 until n) {
+    acc = iterDigit(acc, rd8(b, at +% i).truncU8())
+    if (acc == ITER_BAD) { break }
+  }
+  acc
+}
+
+// ---- the nonce ------------------------------------------------------------------------------
+
+// 0 when the combined nonce sn[snAt, snAt + snLen) is printable, starts with the client nonce
+// cn[cnAt, cnAt + cnLen), is longer than it and at most SCRAM_NONCE_MAX characters; else
+// E_NONCE. Ranges not inside their buffers give E_NONCE. parseServerFirst calls it with cn =
+// pb at st[ST_NONCE_AT] and sn = msg after "r="; the laws state it for any offsets in buffers
+// of those sizes.
+internal fun nonceCheck(cn: &Bytes, cnAt: U64, cnLen: U64, sn: &Bytes, snAt: U64, snLen: U64): U64 {
+  if (cnAt > cn.len || cnLen > cn.len - cnAt || snAt > sn.len || snLen > sn.len - snAt) {
+    return E_NONCE
+  }
+  if (snLen <= cnLen || snLen > SCRAM_NONCE_MAX) { return E_NONCE }
+  for (i in 0u64 until snLen) {
+    val c = rd8(sn, snAt +% i)
+    if (!printable(c.truncU8()) || (i < cnLen && c != rd8(cn, cnAt +% i))) { return E_NONCE }
+  }
+  0u64
+}
+
+// ---- server-first ---------------------------------------------------------------------------
+
+internal const SF_NONCE_AT: U64 = 0u64   // the combined nonce in msg
+internal const SF_NONCE_LEN: U64 = 1u64
+internal const SF_SALT_AT: U64 = 2u64    // the s= text in msg
+internal const SF_SALT_LEN: U64 = 3u64
+internal const SF_SALT_BYTES: U64 = 4u64 // the decoded salt's length
+internal const SF_ITER: U64 = 5u64       // the iteration count
+
+// Reads server-first msg against the state (the client nonce in pb at st[ST_NONCE_AT], the
+// floor and cap in st): 0 with sp[SF_*] set and the decoded salt in salt[0, sp[SF_SALT_BYTES]),
+// or the first failing check's error (the table above) with sp and salt unchanged.
+internal fun parseServerFirst(st: &Array<U64, 32>, pb: &Array<U8, 4224>, msg: &Bytes,
+  salt: &mut Array<U8, 1024>, sp: &mut Array<U64, 8>): U64 {
+  val n = msg.len
+  if (n == 0u64 || n > SCRAM_SERVER_FIRST_MAX) { return E_MALFORMED }
+  if (rd8(msg, 0u64) == 0x6Du64 && rd8(msg, 1u64) == 0x3Du64) { return E_EXTENSION }   // m=
+  // One pass over the attributes, each ended by "," or the end of msg. The first three keep
+  // their name and value; bad, ext and extBad hold checks 3, 4 and 7 for all of them.
+  var name: Array<U64, 3> = [0u64; 3]
+  var va: Array<U64, 3> = [0u64; 3]
+  var vl: Array<U64, 3> = [0u64; 3]
+  var k = 0u64
+  var start = 0u64
+  var nul = false
+  var bad = false
+  var ext = false
+  var extBad = false
+  for (i in 0u64 until n +% 1u64) {
+    val c = rd8(msg, i)
+    if (i == n || c == 0x2Cu64) {
+      val len = i -% start
+      val a = rd8(msg, start)
+      if (len < 2u64 || !alpha(a.truncU8()) || rd8(msg, start +% 1u64) != 0x3Du64) { bad = true }
+      if (a == 0x6Du64) { ext = true }
+      if (k < 3u64) {
+        name[k] = a
+        va[k] = start +% 2u64
+        vl[k] = len -% 2u64
+      } else if (len == 2u64 || nul) {
+        extBad = true
+      }
+      k = k +% 1u64
+      start = i +% 1u64
+      nul = false
+    } else if (c == 0u64) {
+      nul = true
+    }
+  }
+  if (bad) { return E_MALFORMED }
+  if (ext) { return E_EXTENSION }
+  if (k < 3u64 || name[0] != 0x72u64 || name[1] != 0x73u64 || name[2] != 0x69u64) {   // r s i
+    return E_MALFORMED
+  }
+  if (extBad) { return E_MALFORMED }
+  val e = nonceCheck(pb, st[ST_NONCE_AT], st[ST_NONCE_LEN], msg, va[0], vl[0])
+  if (e != 0u64) { return e }
+  // The salt's length, and its decoded length from the length and the padding, before decoding.
+  val sAt = va[1]
+  val sLen = vl[1]
+  val pad = if (rd8(msg, sAt +% sLen -% 1u64) != 0x3Du64) {
+    0u64
+  } else if (rd8(msg, sAt +% sLen -% 2u64) != 0x3Du64) {
+    1u64
+  } else {
+    2u64
+  }
+  if (sLen == 0u64 || sLen > SCRAM_SALT_TEXT_MAX || sLen / 4u64 * 3u64 > SCRAM_SALT_MAX +% pad) {
+    return E_SALT
+  }
+  var s: Array<U8, 1024> = [0u8; 1024]
+  val m = b64Decode(s, msg, sAt, sLen)
+  if (isErr(m)) { return E_SALT }
+  val count = iterValue(msg, va[2], vl[2])
+  if (count == ITER_BAD) { return E_ITERATIONS }
+  if (count > SCRAM_ITER_LIMIT || count < st[ST_ITER_MIN] || count > st[ST_ITER_MAX]) {
+    return E_ITER_RANGE
+  }
+  salt.copyFrom(s)
+  sp[SF_NONCE_AT] = va[0]
+  sp[SF_NONCE_LEN] = vl[0]
+  sp[SF_SALT_AT] = sAt
+  sp[SF_SALT_LEN] = sLen
+  sp[SF_SALT_BYTES] = m
+  sp[SF_ITER] = count
+  0u64
+}
+
+// ---- server-final ---------------------------------------------------------------------------
+
+// The error value a server sends when the client said "y,," and the server has channel
+// binding (RFC 5802 §6, §7).
+internal const E_VALUE_DOWNGRADE: Array<U8, 35> = [115, 101, 114, 118, 101, 114, 45, 100, 111,
+  101, 115, 45, 115, 117, 112, 112, 111, 114, 116, 45, 99, 104, 97, 110, 110, 101, 108, 45, 98,
+  105, 110, 100, 105, 110, 103] // server-does-support-channel-binding
+
+// Reads server-final msg after a GS2 header gs2: 0 with the decoded v= in tag; E_SERVER or
+// E_DOWNGRADE with ev = the offset and length of the e= value in msg; E_EXTENSION for an
+// attribute named m at any position (decided after the grammar and before e= and v=, so ev
+// and tag are not written); or E_MALFORMED. tag and ev are written only with the first two
+// results. Any other extension after v= is skipped.
+internal fun parseServerFinal(msg: &Bytes, gs2: U64, tag: &mut Array<U8, 32>,
+  ev: &mut Array<U64, 2>): U64 {
+  val n = msg.len
+  if (n == 0u64 || n > SCRAM_SERVER_FINAL_MAX) { return E_MALFORMED }
+  // One pass over the attributes, each ended by "," or the end of msg: the first one's name
+  // and value, the first e= after it, and whether any attribute is named m.
+  var first = 0u64
+  var va = 0u64
+  var vl = 0u64
+  var later = false
+  var ea = 0u64
+  var el = 0u64
+  var k = 0u64
+  var start = 0u64
+  var nul = false
+  var bad = false
+  var ext = false
+  for (i in 0u64 until n +% 1u64) {
+    val c = rd8(msg, i)
+    if (i == n || c == 0x2Cu64) {
+      val len = i -% start
+      val a = rd8(msg, start)
+      if (len < 3u64 || nul || !alpha(a.truncU8()) || rd8(msg, start +% 1u64) != 0x3Du64) {
+        bad = true
+      }
+      if (a == 0x6Du64) { ext = true }
+      if (k == 0u64) {
+        first = a
+        va = start +% 2u64
+        vl = len -% 2u64
+      } else if (a == 0x65u64 && !later) {
+        later = true
+        ea = start +% 2u64
+        el = len -% 2u64
+      }
+      k = k +% 1u64
+      start = i +% 1u64
+      nul = false
+    } else if (c == 0u64) {
+      nul = true
+    }
+  }
+  if (bad) { return E_MALFORMED }
+  if (ext) { return E_EXTENSION }                                           // m= anywhere
+  if (first == 0x65u64) {                                                   // e=
+    ev[0] = va
+    ev[1] = vl
+    if (gs2 == SCRAM_GS2_Y && vl == E_VALUE_DOWNGRADE.len
+        && bytesEq(msg, va, E_VALUE_DOWNGRADE, 0u64, vl)) {
+      return E_DOWNGRADE
+    }
+    return E_SERVER
+  }
+  if (first != 0x76u64) { return E_MALFORMED }                              // v=
+  if (later) {
+    ev[0] = ea
+    ev[1] = el
+    return E_SERVER
+  }
+  // 32 bytes are 44 characters ending in exactly one "=".
+  if (vl != 44u64 || rd8(msg, va +% 43u64) != 0x3Du64 || rd8(msg, va +% 42u64) == 0x3Du64) {
+    return E_MALFORMED
+  }
+  if (b64Decode(tag, msg, va, vl) != 32u64) { return E_MALFORMED }
+  0u64
+}

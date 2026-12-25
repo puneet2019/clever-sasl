@@ -1,0 +1,9 @@
+[package]
+name = "kat"
+
+[deps]
+sasl = { path = "../.." }
+
+[[bin]]
+name = "kat"
+entry = "main.clvr"

@@ -1,0 +1,506 @@
+# Complete SCRAM-SHA-256 exchanges (RFC 5802 formulas, RFC 7677). One record per exchange, all fixed inputs.
+# Format: '#' comment lines; records separated by a blank line; each record is 'key = value' lines (split at the FIRST '=', strip spaces;
+# an empty value is written 'key =' with nothing after the sign). Binary values are lower-case hex without separators. Integers are decimal.
+# Text fields are literal ASCII: user, user_wire, password (only when printable ASCII), the nonces, *_b64, gs2_header and every message.
+# Fields beyond clever-kdf's scram_sha256.tv:
+#   user_wire        user after escaping '=' as '=3D' and ',' as '=2C' (RFC 5802 section 5.1, attribute 'n')
+#   password_utf8    the password as the caller holds it (UTF-8, hex)
+#   password_prepared the SASLprep (RFC 4013) output (hex); this is the PBKDF2 input
+#   gs2_header       the GS2 header text (RFC 5802 section 7); cbind_data the channel-binding bytes (hex, empty unless the flag is p=)
+#   client_first     gs2_header + client_first_bare;  client_final = client_final_without_proof + ',p=' + client_proof_b64
+#   server_final     'v=' + server_signature_b64
+# c= in client_final_without_proof is base64(gs2_header + cbind_data).
+# Line wraps in the RFC are display only; AuthMessage = client_first_bare + ',' + server_first + ',' + client_final_without_proof.
+# Every derived value was computed by three routes that agree (see README.md): python hashlib/hmac, the openssl command line, and a hand-written reference.
+# The salted_password, client_key, stored_key, client_signature and server_key of the RFC 7677 record are not printed in the RFC.
+
+name = rfc7677-section3
+source = RFC 7677 section 3 (messages, nonces, salt, count, proof, signature); derived: python+openssl+reference
+user = user
+user_wire = user
+password = pencil
+password_utf8 = 70656e63696c
+password_prepared = 70656e63696c
+gs2_header = n,,
+cbind_data =
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_nonce = rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+salt = 5b6d99689d12358eeca04b141236fa81
+salt_b64 = W22ZaJ0SNY7soEsUEjb6gQ==
+iterations = 4096
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+client_first = n,,n=user,r=rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096
+client_final_without_proof = c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+auth_message = n=user,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+client_proof_b64 = dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=
+client_proof = 747cdb65aa56224e2352137e52d7bdcad6a0f738df30782caa69a2cfb0277554
+client_final = c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ=
+server_signature_b64 = 6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+server_signature = eabae24d1062db75a9451ff0b6ea7e98c8546549ff741e672d3251b2397de46e
+server_final = v=6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4=
+salted_password = c4a49510323ab4f952cac1fa99441939e78ea74d6be81ddf7096e87513dc615d
+client_key = a60fc923d67e8644a92d16b96eda5ef4656b0c725c484374be25535576996e8b
+stored_key = 586e5df283e6dceb5c3e791d8b8528ec191e664045ce971792e2e6b5bb13e2a6
+client_signature = d27312467c28a40a8a7f05c73c0de33eb3cbfb4a83783b58144cf19ac6be1bdf
+server_key = c1f3cbc1c13a9d35a14c0990eed97629ea225863e566a4314ab99f3f00e5d9d5
+derived_source = python+openssl+reference
+note = the RFC prints client-first, server-first, client-final and server-final; salted_password, client_key, stored_key, client_signature, server_key are derived
+
+name = x01-iter1-salt1-emptypw
+source = python+openssl+reference
+user = user
+user_wire = user
+password =
+password_utf8 =
+password_prepared =
+gs2_header = n,,
+cbind_data =
+client_nonce = fyko+d2lbbFgONRv9qkxdawL
+server_nonce = fyko+d2lbbFgONRv9qkxdawL3rfcNHYJY1ZVvWVs7j
+salt = a7
+salt_b64 = pw==
+iterations = 1
+client_first_bare = n=user,r=fyko+d2lbbFgONRv9qkxdawL
+client_first = n,,n=user,r=fyko+d2lbbFgONRv9qkxdawL
+server_first = r=fyko+d2lbbFgONRv9qkxdawL3rfcNHYJY1ZVvWVs7j,s=pw==,i=1
+client_final_without_proof = c=biws,r=fyko+d2lbbFgONRv9qkxdawL3rfcNHYJY1ZVvWVs7j
+auth_message = n=user,r=fyko+d2lbbFgONRv9qkxdawL,r=fyko+d2lbbFgONRv9qkxdawL3rfcNHYJY1ZVvWVs7j,s=pw==,i=1,c=biws,r=fyko+d2lbbFgONRv9qkxdawL3rfcNHYJY1ZVvWVs7j
+client_proof_b64 = 8AmkE+qP3KEgOQSs8SIe5Pb+dMdnysTDT52WghbaXKc=
+client_proof = f009a413ea8fdca1203904acf1221ee4f6fe74c767cac4c34f9d968216da5ca7
+client_final = c=biws,r=fyko+d2lbbFgONRv9qkxdawL3rfcNHYJY1ZVvWVs7j,p=8AmkE+qP3KEgOQSs8SIe5Pb+dMdnysTDT52WghbaXKc=
+server_signature_b64 = NkbjTS5NlvwkxtC7TY6yvOCvqni89gpaYhwWdYRMwbE=
+server_signature = 3646e34d2e4d96fc24c6d0bb4d8eb2bce0afaa78bcf60a5a621c1675844cc1b1
+server_final = v=NkbjTS5NlvwkxtC7TY6yvOCvqni89gpaYhwWdYRMwbE=
+salted_password = 199175ef427e224c2f6f01e82f7978ae5bd1a7e80b1adac5c9dc8bc168c3f666
+client_key = 24415e60fcbf1e8c911350d92569181b62ba87cd0e94a35d5cfd7e776109e100
+stored_key = 198cd6d0340a37dc11da403088d63c196577767437946acb443e557a5812aec6
+client_signature = d448fa731630c22db12a5475d44b06ff9444f30a695e679e1360e8f577d3bda7
+server_key = f136281040a68fb7d9aa79c0efd0498eb4c0db6964cf193e2bc07703a9d64b12
+derived_source = python+openssl+reference
+note = iteration count 1, 1-byte salt, empty password
+
+name = x02-pw1-pctnonce
+source = python+openssl+reference
+user = user
+user_wire = user
+password = a
+password_utf8 = 61
+password_prepared = 61
+gs2_header = n,,
+cbind_data =
+client_nonce = x)y$z%w123
+server_nonce = x)y$z%w123%)$abcDEF
+salt = 01060b10151a1f24292e33383d42474c
+salt_b64 = AQYLEBUaHyQpLjM4PUJHTA==
+iterations = 4096
+client_first_bare = n=user,r=x)y$z%w123
+client_first = n,,n=user,r=x)y$z%w123
+server_first = r=x)y$z%w123%)$abcDEF,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096
+client_final_without_proof = c=biws,r=x)y$z%w123%)$abcDEF
+auth_message = n=user,r=x)y$z%w123,r=x)y$z%w123%)$abcDEF,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096,c=biws,r=x)y$z%w123%)$abcDEF
+client_proof_b64 = iac1Ra5BQ/G3k3dhKfQg2R3uovmrLwLcSpyuuxdPJl4=
+client_proof = 89a73545ae4143f1b793776129f420d91deea2f9ab2f02dc4a9caebb174f265e
+client_final = c=biws,r=x)y$z%w123%)$abcDEF,p=iac1Ra5BQ/G3k3dhKfQg2R3uovmrLwLcSpyuuxdPJl4=
+server_signature_b64 = ZErLG3ATNNDfO+lNeZ7K0Tr7lTRqiDr1195E3hjzLzI=
+server_signature = 644acb1b701334d0df3be94d799ecad13afb95346a883af5d7de44de18f32f32
+server_final = v=ZErLG3ATNNDfO+lNeZ7K0Tr7lTRqiDr1195E3hjzLzI=
+salted_password = a5bd6f32b89c13d94b8b3e4c542c6976df72c1e993bd7286966612551a98f056
+client_key = 817e5658f44ae1864e1b6569fa3f60152934c511e02d2412107aa0a7b4f562d1
+stored_key = de383635bfd4ce45d915cbe82237536be071d08dfa403b0d235eede338b7e4ed
+client_signature = 08d9631d5a0ba277f9881208d3cb40cc34da67e84b0226ce5ae60e1ca3ba448f
+server_key = 31b865ec2c3d5310982e7a2a9396045a96cea60e8a6cf1cad83842800371485b
+derived_source = python+openssl+reference
+note = 1-byte password; nonces contain % ) $
+
+name = x03-pw64-salt32
+source = python+openssl+reference
+user = user
+user_wire = user
+password = !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`
+password_utf8 = 2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60
+password_prepared = 2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60
+gs2_header = n,,
+cbind_data =
+client_nonce = cnonce-0123456789ABCDEF
+server_nonce = cnonce-0123456789ABCDEFsnonce-fedcba9876543210
+salt = 0205080b0e1114171a1d202326292c2f3235383b3e4144474a4d505356595c5f
+salt_b64 = AgUICw4RFBcaHSAjJiksLzI1ODs+QURHSk1QU1ZZXF8=
+iterations = 4096
+client_first_bare = n=user,r=cnonce-0123456789ABCDEF
+client_first = n,,n=user,r=cnonce-0123456789ABCDEF
+server_first = r=cnonce-0123456789ABCDEFsnonce-fedcba9876543210,s=AgUICw4RFBcaHSAjJiksLzI1ODs+QURHSk1QU1ZZXF8=,i=4096
+client_final_without_proof = c=biws,r=cnonce-0123456789ABCDEFsnonce-fedcba9876543210
+auth_message = n=user,r=cnonce-0123456789ABCDEF,r=cnonce-0123456789ABCDEFsnonce-fedcba9876543210,s=AgUICw4RFBcaHSAjJiksLzI1ODs+QURHSk1QU1ZZXF8=,i=4096,c=biws,r=cnonce-0123456789ABCDEFsnonce-fedcba9876543210
+client_proof_b64 = ZXj+xBfxAo3fmwSiyNW5Ic6XDK2J/pmzr32ZAVgJNcc=
+client_proof = 6578fec417f1028ddf9b04a2c8d5b921ce970cad89fe99b3af7d9901580935c7
+client_final = c=biws,r=cnonce-0123456789ABCDEFsnonce-fedcba9876543210,p=ZXj+xBfxAo3fmwSiyNW5Ic6XDK2J/pmzr32ZAVgJNcc=
+server_signature_b64 = HEorweoN5Mo24Tv0zDM3RBrc7Txm2EfcsiK7RJDQSus=
+server_signature = 1c4a2bc1ea0de4ca36e13bf4cc3337441adced3c66d847dcb222bb4490d04aeb
+server_final = v=HEorweoN5Mo24Tv0zDM3RBrc7Txm2EfcsiK7RJDQSus=
+salted_password = 9ef95f4a2e4bf0661924224f0b7fc6ed9f7c1a433041108b16c8ce9f89f0b0fd
+client_key = 1b203ac18face456bcccb6592baf2097d26c2daf8deaf3b3787619adb24dd940
+stored_key = 9f3724790c4979cbf4c269b1a469f745cd5adcc4b3af7ff96bb8e07de50d9d95
+client_signature = 7e58c405985de6db6357b2fbe37a99b61cfb210204146a00d70b80acea44ec87
+server_key = 78709cd0450bda71199d084facdb4a088b68f5a062d98dd4c0c8b678e5a78afa
+derived_source = python+openssl+reference
+note = password of exactly 64 bytes (HMAC block size); 32-byte salt
+
+name = x04-pw100-iter100000
+source = python+openssl+reference
+user = user
+user_wire = user
+password = !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~!"#$%&
+password_utf8 = 2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e212223242526
+password_prepared = 2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e212223242526
+gs2_header = n,,
+cbind_data =
+client_nonce = Zm9vYmFyYmF6cXV4
+server_nonce = Zm9vYmFyYmF6cXV4AbCdEfGhIjKlMnOp
+salt = 040d161f28313a434c555e677079828b
+salt_b64 = BA0WHygxOkNMVV5ncHmCiw==
+iterations = 100000
+client_first_bare = n=user,r=Zm9vYmFyYmF6cXV4
+client_first = n,,n=user,r=Zm9vYmFyYmF6cXV4
+server_first = r=Zm9vYmFyYmF6cXV4AbCdEfGhIjKlMnOp,s=BA0WHygxOkNMVV5ncHmCiw==,i=100000
+client_final_without_proof = c=biws,r=Zm9vYmFyYmF6cXV4AbCdEfGhIjKlMnOp
+auth_message = n=user,r=Zm9vYmFyYmF6cXV4,r=Zm9vYmFyYmF6cXV4AbCdEfGhIjKlMnOp,s=BA0WHygxOkNMVV5ncHmCiw==,i=100000,c=biws,r=Zm9vYmFyYmF6cXV4AbCdEfGhIjKlMnOp
+client_proof_b64 = 3gtv6X9M4wEzE/rGLmu4LyYavz4rGrpQbnLhnTiDPxw=
+client_proof = de0b6fe97f4ce3013313fac62e6bb82f261abf3e2b1aba506e72e19d38833f1c
+client_final = c=biws,r=Zm9vYmFyYmF6cXV4AbCdEfGhIjKlMnOp,p=3gtv6X9M4wEzE/rGLmu4LyYavz4rGrpQbnLhnTiDPxw=
+server_signature_b64 = C4TCFNwWcMNZAj/ncaUy2GQi7s3NvAAML6e1jrwpxQI=
+server_signature = 0b84c214dc1670c359023fe771a532d86422eecdcdbc000c2fa7b58ebc29c502
+server_final = v=C4TCFNwWcMNZAj/ncaUy2GQi7s3NvAAML6e1jrwpxQI=
+salted_password = 845a19a208deaaf4556e6133f5f6c1f0a19f2825d5bece5efa0f61dabffd6e56
+client_key = 950373f2a326e67d2d07363eca8535a0e8ac3330c3c414b9707e09a51d4d5ac5
+stored_key = ff52c7def66ef6e1d69465369b81148198b097fd8f27242c33863de5c195dac5
+client_signature = 4b081c1bdc6a057c1e14ccf8e4ee8d8fceb68c0ee8deaee91e0ce83825ce65d9
+server_key = 738a0596c8c336cfab2222c2b5976182943740e8254e5eae83704460cd3ad4d5
+derived_source = python+openssl+reference
+note = password of 100 bytes (longer than the block size, so HMAC hashes it first); 100000 iterations
+
+name = x05-username-escapes
+source = python+openssl+reference
+user = a=b,c
+user_wire = a=3Db=2Cc
+password = pencil
+password_utf8 = 70656e63696c
+password_prepared = 70656e63696c
+gs2_header = n,,
+cbind_data =
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_nonce = rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+salt = 01060b10151a1f24292e33383d42474c
+salt_b64 = AQYLEBUaHyQpLjM4PUJHTA==
+iterations = 4096
+client_first_bare = n=a=3Db=2Cc,r=rOprNGfwEbeRWgbNEkqO
+client_first = n,,n=a=3Db=2Cc,r=rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096
+client_final_without_proof = c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+auth_message = n=a=3Db=2Cc,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096,c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+client_proof_b64 = afiuG+rv6v20a6DU77ABWz6qTV1tSkD+c4XNaf56xZY=
+client_proof = 69f8ae1beaefeafdb46ba0d4efb0015b3eaa4d5d6d4a40fe7385cd69fe7ac596
+client_final = c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=afiuG+rv6v20a6DU77ABWz6qTV1tSkD+c4XNaf56xZY=
+server_signature_b64 = asDuYxw3dL6m5hE9ZJu3jn7L4807j81r/EBwu8f/yCk=
+server_signature = 6ac0ee631c3774bea6e6113d649bb78e7ecbe3cd3b8fcd6bfc4070bbc7ffc829
+server_final = v=asDuYxw3dL6m5hE9ZJu3jn7L4807j81r/EBwu8f/yCk=
+salted_password = a00c0f1bb79c38f3f1f1edbb9efaf28fc3bfd95141120534c9ad5b5afdddf40f
+client_key = eeb5f170c49fe22008bd8c0efc47c08a66ce8f482d0074a7c1ab80ba21af5740
+stored_key = 3e1b960509e0e4596f0741d1bd29c999740659e96d7be93d919c8ba398ba85b3
+client_signature = 874d5f6b2e7008ddbcd62cda13f7c1d15864c215404a3459b22e4dd3dfd592d6
+server_key = 30da1be0c855a5b9a0e97b2852b3897be3c8d4c68f3b673b7886a1c6dec5a7b8
+derived_source = python+openssl+reference
+note = raw user a=b,c is sent as a=3Db=2Cc (RFC 5802 section 5.1, 'n')
+
+name = x06-postgres-empty-user
+source = python+openssl+reference
+user =
+user_wire =
+password = pencil
+password_utf8 = 70656e63696c
+password_prepared = 70656e63696c
+gs2_header = n,,
+cbind_data =
+client_nonce = bnVsbG51bGxudWxsbnVsbG51
+server_nonce = bnVsbG51bGxudWxsbnVsbG51cHNxbHNlcnZlcm5vbmNlMDAw
+salt = 07121d28333e49545f6a75808b96a1ac
+salt_b64 = BxIdKDM+SVRfanWAi5ahrA==
+iterations = 4096
+client_first_bare = n=,r=bnVsbG51bGxudWxsbnVsbG51
+client_first = n,,n=,r=bnVsbG51bGxudWxsbnVsbG51
+server_first = r=bnVsbG51bGxudWxsbnVsbG51cHNxbHNlcnZlcm5vbmNlMDAw,s=BxIdKDM+SVRfanWAi5ahrA==,i=4096
+client_final_without_proof = c=biws,r=bnVsbG51bGxudWxsbnVsbG51cHNxbHNlcnZlcm5vbmNlMDAw
+auth_message = n=,r=bnVsbG51bGxudWxsbnVsbG51,r=bnVsbG51bGxudWxsbnVsbG51cHNxbHNlcnZlcm5vbmNlMDAw,s=BxIdKDM+SVRfanWAi5ahrA==,i=4096,c=biws,r=bnVsbG51bGxudWxsbnVsbG51cHNxbHNlcnZlcm5vbmNlMDAw
+client_proof_b64 = E8jrMXWJ4JEzIZmvpjaSLcQwyJ7V6t0erEWeV38waBo=
+client_proof = 13c8eb317589e091332199afa636922dc430c89ed5eadd1eac459e577f30681a
+client_final = c=biws,r=bnVsbG51bGxudWxsbnVsbG51cHNxbHNlcnZlcm5vbmNlMDAw,p=E8jrMXWJ4JEzIZmvpjaSLcQwyJ7V6t0erEWeV38waBo=
+server_signature_b64 = p9UQZTt0mRbTXUVjH1499kjFOR0ET1M93aoN2CJPPBk=
+server_signature = a7d510653b749916d35d45631f5e3df648c5391d044f533dddaa0dd8224f3c19
+server_final = v=p9UQZTt0mRbTXUVjH1499kjFOR0ET1M93aoN2CJPPBk=
+salted_password = 3f27a24fadb082176066423de997bab9bc8022e2d96fed0e8d6ce3cc900dafa7
+client_key = ad9eff2931f6f049d3af5b4259d27fba0ccd3f72cc43255249209d2cb69d4d8b
+stored_key = fedc0f6f22ccc9ab27f28ea96687dc21da18d51d1d20cf6867840c77a10bf037
+client_signature = be561418447f10d8e08ec2edffe4ed97c8fdf7ec19a9f84ce565037bc9ad2591
+server_key = a72abb8065c05efafe056cdab64a1263a9646e194e13e5a271ad6ea488345a76
+derived_source = python+openssl+reference
+note = PostgreSQL style: empty user name (n=,), 24-character client nonce (base64 of 18 bytes), 16-byte salt, 4096 iterations (the default scram_iterations)
+
+name = x07-saslprep-nbsp
+source = python+openssl+reference
+user = user
+user_wire = user
+password_utf8 = 70617373c2a0776f7264
+password_prepared = 7061737320776f7264
+gs2_header = n,,
+cbind_data =
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_nonce = rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+salt = 01060b10151a1f24292e33383d42474c
+salt_b64 = AQYLEBUaHyQpLjM4PUJHTA==
+iterations = 4096
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+client_first = n,,n=user,r=rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096
+client_final_without_proof = c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+auth_message = n=user,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096,c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+client_proof_b64 = syFugOdJz3DPyJlafCClYLXo7NIc+Jh2fyn2qb9OhDs=
+client_proof = b3216e80e749cf70cfc8995a7c20a560b5e8ecd21cf898767f29f6a9bf4e843b
+client_final = c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=syFugOdJz3DPyJlafCClYLXo7NIc+Jh2fyn2qb9OhDs=
+server_signature_b64 = cXk8VEoSKy+GGT4cw6kb9Dr864kdH5M2EWG6oH6iUQE=
+server_signature = 71793c544a122b2f86193e1cc3a91bf43afceb891d1f93361161baa07ea25101
+server_final = v=cXk8VEoSKy+GGT4cw6kb9Dr864kdH5M2EWG6oH6iUQE=
+salted_password = ce59a2eed5f878852b12dd988d97c1fd536e1cc0ba74c72b741e6694fbac91e1
+client_key = 2b1394b16b7a256464480f861d0b5f609c8a03246685e737fde96e3a9a7b0b2f
+stored_key = 557ca270125edd664b6e8cb897119211869960e6aa27294fa055cf5c16497e24
+client_signature = 9832fa318c33ea14ab8096dc612bfa002962eff67a7d7f4182c0989325358f14
+server_key = c199b3d4e13ee88d06992e836ea9974a66cf2fb9da02da489eb6af5975950911
+derived_source = python+openssl+reference
+note = password has NO-BREAK SPACE; SASLprep maps it to U+0020, so the key is derived from 'pass word'
+
+name = x08-saslprep-softhyphen
+source = python+openssl+reference
+user = user
+user_wire = user
+password_utf8 = 49c2ad58
+password_prepared = 4958
+gs2_header = n,,
+cbind_data =
+client_nonce = cn-soft-hyphen-01
+server_nonce = cn-soft-hyphen-01sn-soft-hyphen-01
+salt = 0205080b0e1114171a1d202326292c2f3235383b3e4144474a4d505356595c5f
+salt_b64 = AgUICw4RFBcaHSAjJiksLzI1ODs+QURHSk1QU1ZZXF8=
+iterations = 4096
+client_first_bare = n=user,r=cn-soft-hyphen-01
+client_first = n,,n=user,r=cn-soft-hyphen-01
+server_first = r=cn-soft-hyphen-01sn-soft-hyphen-01,s=AgUICw4RFBcaHSAjJiksLzI1ODs+QURHSk1QU1ZZXF8=,i=4096
+client_final_without_proof = c=biws,r=cn-soft-hyphen-01sn-soft-hyphen-01
+auth_message = n=user,r=cn-soft-hyphen-01,r=cn-soft-hyphen-01sn-soft-hyphen-01,s=AgUICw4RFBcaHSAjJiksLzI1ODs+QURHSk1QU1ZZXF8=,i=4096,c=biws,r=cn-soft-hyphen-01sn-soft-hyphen-01
+client_proof_b64 = lWpS5wTMuK7eMYTla4lOY0Rc7gkkzMoXOwFK0ITRXgI=
+client_proof = 956a52e704ccb8aede3184e56b894e63445cee0924ccca173b014ad084d15e02
+client_final = c=biws,r=cn-soft-hyphen-01sn-soft-hyphen-01,p=lWpS5wTMuK7eMYTla4lOY0Rc7gkkzMoXOwFK0ITRXgI=
+server_signature_b64 = c4Y90rVq7giOnOReDQ0MZIhgUd7+BfPQftaJZI+ubMg=
+server_signature = 73863dd2b56aee088e9ce45e0d0d0c64886051defe05f3d07ed689648fae6cc8
+server_final = v=c4Y90rVq7giOnOReDQ0MZIhgUd7+BfPQftaJZI+ubMg=
+salted_password = e9ceaab5eaa8ca6f94fb2ecba44fc6ccd3530c32cdfb82a3d9c5df16f5a0b6d6
+client_key = 8c955b6d56036abd969d9db30b7bbbca5baac5d29338bf3663f765d49d6693c5
+stored_key = 29515ab5b51e9a45f72fae930442b6159bcc4ed34cb16b4883acfeaf8e44f983
+client_signature = 19ff098a52cfd21348ac195660f2f5a91ff62bdbb7f4752158f62f0419b7cdc7
+server_key = 4a8d6ffa53bcaa0fc08f2edb46366b1a21d1f3ee8f2e8143e0fcac8c3432c649
+derived_source = python+openssl+reference
+note = password I U+00AD X; prepared form is IX (RFC 4013 example 1)
+
+name = x09-saslprep-roman-nine
+source = python+openssl+reference
+user = user
+user_wire = user
+password_utf8 = e285a8
+password_prepared = 4958
+gs2_header = n,,
+cbind_data =
+client_nonce = cn-soft-hyphen-01
+server_nonce = cn-soft-hyphen-01sn-soft-hyphen-01
+salt = 0205080b0e1114171a1d202326292c2f3235383b3e4144474a4d505356595c5f
+salt_b64 = AgUICw4RFBcaHSAjJiksLzI1ODs+QURHSk1QU1ZZXF8=
+iterations = 4096
+client_first_bare = n=user,r=cn-soft-hyphen-01
+client_first = n,,n=user,r=cn-soft-hyphen-01
+server_first = r=cn-soft-hyphen-01sn-soft-hyphen-01,s=AgUICw4RFBcaHSAjJiksLzI1ODs+QURHSk1QU1ZZXF8=,i=4096
+client_final_without_proof = c=biws,r=cn-soft-hyphen-01sn-soft-hyphen-01
+auth_message = n=user,r=cn-soft-hyphen-01,r=cn-soft-hyphen-01sn-soft-hyphen-01,s=AgUICw4RFBcaHSAjJiksLzI1ODs+QURHSk1QU1ZZXF8=,i=4096,c=biws,r=cn-soft-hyphen-01sn-soft-hyphen-01
+client_proof_b64 = lWpS5wTMuK7eMYTla4lOY0Rc7gkkzMoXOwFK0ITRXgI=
+client_proof = 956a52e704ccb8aede3184e56b894e63445cee0924ccca173b014ad084d15e02
+client_final = c=biws,r=cn-soft-hyphen-01sn-soft-hyphen-01,p=lWpS5wTMuK7eMYTla4lOY0Rc7gkkzMoXOwFK0ITRXgI=
+server_signature_b64 = c4Y90rVq7giOnOReDQ0MZIhgUd7+BfPQftaJZI+ubMg=
+server_signature = 73863dd2b56aee088e9ce45e0d0d0c64886051defe05f3d07ed689648fae6cc8
+server_final = v=c4Y90rVq7giOnOReDQ0MZIhgUd7+BfPQftaJZI+ubMg=
+salted_password = e9ceaab5eaa8ca6f94fb2ecba44fc6ccd3530c32cdfb82a3d9c5df16f5a0b6d6
+client_key = 8c955b6d56036abd969d9db30b7bbbca5baac5d29338bf3663f765d49d6693c5
+stored_key = 29515ab5b51e9a45f72fae930442b6159bcc4ed34cb16b4883acfeaf8e44f983
+client_signature = 19ff098a52cfd21348ac195660f2f5a91ff62bdbb7f4752158f62f0419b7cdc7
+server_key = 4a8d6ffa53bcaa0fc08f2edb46366b1a21d1f3ee8f2e8143e0fcac8c3432c649
+derived_source = python+openssl+reference
+note = password U+2168; prepared form is IX (RFC 4013 example 5). Same inputs as x08 otherwise, so every derived value equals x08's
+
+name = x10-saslprep-ordinal
+source = python+openssl+reference
+user = user
+user_wire = user
+password_utf8 = c2aa
+password_prepared = 61
+gs2_header = n,,
+cbind_data =
+client_nonce = cn-ordinal-0001
+server_nonce = cn-ordinal-0001sn-ordinal-0001
+salt = 00
+salt_b64 = AA==
+iterations = 4096
+client_first_bare = n=user,r=cn-ordinal-0001
+client_first = n,,n=user,r=cn-ordinal-0001
+server_first = r=cn-ordinal-0001sn-ordinal-0001,s=AA==,i=4096
+client_final_without_proof = c=biws,r=cn-ordinal-0001sn-ordinal-0001
+auth_message = n=user,r=cn-ordinal-0001,r=cn-ordinal-0001sn-ordinal-0001,s=AA==,i=4096,c=biws,r=cn-ordinal-0001sn-ordinal-0001
+client_proof_b64 = 0evFBCRu6eeCTuR1peiCwFv/pVVqJ+5Keggu3Weo7Y4=
+client_proof = d1ebc504246ee9e7824ee475a5e882c05bffa5556a27ee4a7a082edd67a8ed8e
+client_final = c=biws,r=cn-ordinal-0001sn-ordinal-0001,p=0evFBCRu6eeCTuR1peiCwFv/pVVqJ+5Keggu3Weo7Y4=
+server_signature_b64 = r0x9Z5EzgiXq7n9juKcJgD4pmKmKWVCVKcrRsSE2UmM=
+server_signature = af4c7d6791338225eaee7f63b8a709803e2998a98a59509529cad1b121365263
+server_final = v=r0x9Z5EzgiXq7n9juKcJgD4pmKmKWVCVKcrRsSE2UmM=
+salted_password = 05a7b4aab69a5df60035b2b883406d100aafb1b26c6d97895d43ef8991dfc6a6
+client_key = a09ff1ae4965ea0edcbe0416008e8adea4b6d4f3e902dfae25a7839a38bf1ec8
+stored_key = bfec0ebe792ca8d10423f17e222e2bc4c07ee686ed84f338e18dbadd72f1247d
+client_signature = 717434aa6d0b03e95ef0e063a566081eff4971a6832531e45fafad475f17f346
+server_key = 014afc39baa1e813b40a43c50b6d2fa2403952ebe8c1595c80032d75868de176
+derived_source = python+openssl+reference
+note = password U+00AA; prepared form is a (RFC 4013 example 4); 1-byte salt 0x00
+
+name = x11-gs2-y
+source = python+openssl+reference
+user = user
+user_wire = user
+password = pencil
+password_utf8 = 70656e63696c
+password_prepared = 70656e63696c
+gs2_header = y,,
+cbind_data =
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_nonce = rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+salt = 01060b10151a1f24292e33383d42474c
+salt_b64 = AQYLEBUaHyQpLjM4PUJHTA==
+iterations = 4096
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+client_first = y,,n=user,r=rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096
+client_final_without_proof = c=eSws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+auth_message = n=user,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096,c=eSws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+client_proof_b64 = 4q49ucIuR663ZSz3rpsWJWMYUVhI4wcqLhrfkBR/4Uw=
+client_proof = e2ae3db9c22e47aeb7652cf7ae9b16256318515848e3072a2e1adf90147fe14c
+client_final = c=eSws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=4q49ucIuR663ZSz3rpsWJWMYUVhI4wcqLhrfkBR/4Uw=
+server_signature_b64 = C30JXJ5mtLyzEB4bfskCRi9RK9u7CqDteJjDHLIZpa8=
+server_signature = 0b7d095c9e66b4bcb3101e1b7ec902462f512bdbbb0aa0ed7898c31cb219a5af
+server_final = v=C30JXJ5mtLyzEB4bfskCRi9RK9u7CqDteJjDHLIZpa8=
+salted_password = a00c0f1bb79c38f3f1f1edbb9efaf28fc3bfd95141120534c9ad5b5afdddf40f
+client_key = eeb5f170c49fe22008bd8c0efc47c08a66ce8f482d0074a7c1ab80ba21af5740
+stored_key = 3e1b960509e0e4596f0741d1bd29c999740659e96d7be93d919c8ba398ba85b3
+client_signature = 0c1bccc906b1a58ebfd8a0f952dcd6af05d6de1065e3738defb15f2a35d0b60c
+server_key = 30da1be0c855a5b9a0e97b2852b3897be3c8d4c68f3b673b7886a1c6dec5a7b8
+derived_source = python+openssl+reference
+note = gs2-cbind-flag y: client supports channel binding but thinks the server does not; c=eSws
+
+name = x12-gs2-p-tls-server-end-point
+source = python+openssl+reference
+user = user
+user_wire = user
+password = pencil
+password_utf8 = 70656e63696c
+password_prepared = 70656e63696c
+gs2_header = p=tls-server-end-point,,
+cbind_data = 030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dc
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_nonce = rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+salt = 01060b10151a1f24292e33383d42474c
+salt_b64 = AQYLEBUaHyQpLjM4PUJHTA==
+iterations = 4096
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+client_first = p=tls-server-end-point,,n=user,r=rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096
+client_final_without_proof = c=cD10bHMtc2VydmVyLWVuZC1wb2ludCwsAwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+auth_message = n=user,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096,c=cD10bHMtc2VydmVyLWVuZC1wb2ludCwsAwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+client_proof_b64 = i2iskcWf76EmHP9r18ZRTY8kXcIdGVKDEExMTMVmRSI=
+client_proof = 8b68ac91c59fefa1261cff6bd7c6514d8f245dc21d195283104c4c4cc5664522
+client_final = c=cD10bHMtc2VydmVyLWVuZC1wb2ludCwsAwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=i2iskcWf76EmHP9r18ZRTY8kXcIdGVKDEExMTMVmRSI=
+server_signature_b64 = oxyzZzsrsQFeVV+9jL46CHOJvJERlFHuO/sSPAPi+eo=
+server_signature = a31cb3673b2bb1015e555fbd8cbe3a087389bc91119451ee3bfb123c03e2f9ea
+server_final = v=oxyzZzsrsQFeVV+9jL46CHOJvJERlFHuO/sSPAPi+eo=
+salted_password = a00c0f1bb79c38f3f1f1edbb9efaf28fc3bfd95141120534c9ad5b5afdddf40f
+client_key = eeb5f170c49fe22008bd8c0efc47c08a66ce8f482d0074a7c1ab80ba21af5740
+stored_key = 3e1b960509e0e4596f0741d1bd29c999740659e96d7be93d919c8ba398ba85b3
+client_signature = 65dd5de101000d812ea173652b8191c7e9ead28a30192624d1e7ccf6e4c91262
+server_key = 30da1be0c855a5b9a0e97b2852b3897be3c8d4c68f3b673b7886a1c6dec5a7b8
+derived_source = python+openssl+reference
+note = channel binding: c is base64(gs2_header || cbind_data); cbind_data is a 32-byte test pattern (real data: the hash of the server certificate, RFC 5929 section 4.1)
+
+name = x13-gs2-authzid
+source = python+openssl+reference
+user = user
+user_wire = user
+password = pencil
+password_utf8 = 70656e63696c
+password_prepared = 70656e63696c
+gs2_header = n,a=admin,
+cbind_data =
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_nonce = rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+salt = 01060b10151a1f24292e33383d42474c
+salt_b64 = AQYLEBUaHyQpLjM4PUJHTA==
+iterations = 4096
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+client_first = n,a=admin,n=user,r=rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096
+client_final_without_proof = c=bixhPWFkbWluLA==,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+auth_message = n=user,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=AQYLEBUaHyQpLjM4PUJHTA==,i=4096,c=bixhPWFkbWluLA==,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+client_proof_b64 = Q0+KIgK7fmQuxOvFs6w4qPoVntKj0dtY+82uzRXR7DI=
+client_proof = 434f8a2202bb7e642ec4ebc5b3ac38a8fa159ed2a3d1db58fbcdaecd15d1ec32
+client_final = c=bixhPWFkbWluLA==,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=Q0+KIgK7fmQuxOvFs6w4qPoVntKj0dtY+82uzRXR7DI=
+server_signature_b64 = LskYEGOT19SwYLteJUJ/7Fwajlew95aHPz/dCc2u7fI=
+server_signature = 2ec918106393d7d4b060bb5e25427fec5c1a8e57b0f796873f3fdd09cdaeedf2
+server_final = v=LskYEGOT19SwYLteJUJ/7Fwajlew95aHPz/dCc2u7fI=
+salted_password = a00c0f1bb79c38f3f1f1edbb9efaf28fc3bfd95141120534c9ad5b5afdddf40f
+client_key = eeb5f170c49fe22008bd8c0efc47c08a66ce8f482d0074a7c1ab80ba21af5740
+stored_key = 3e1b960509e0e4596f0741d1bd29c999740659e96d7be93d919c8ba398ba85b3
+client_signature = adfa7b52c6249c44267967cb4febf8229cdb119a8ed1afff3a662e77347ebb72
+server_key = 30da1be0c855a5b9a0e97b2852b3897be3c8d4c68f3b673b7886a1c6dec5a7b8
+derived_source = python+openssl+reference
+note = GS2 header with an authorization identity; the header is part of c= but not of client_first_bare
+
+name = x14-ext-ignored-server-first
+source = python+openssl+reference
+user = user
+user_wire = user
+password = pencil
+password_utf8 = 70656e63696c
+password_prepared = 70656e63696c
+gs2_header = n,,
+cbind_data =
+client_nonce = rOprNGfwEbeRWgbNEkqO
+server_nonce = rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+salt = 5b6d99689d12358eeca04b141236fa81
+salt_b64 = W22ZaJ0SNY7soEsUEjb6gQ==
+iterations = 4096
+client_first_bare = n=user,r=rOprNGfwEbeRWgbNEkqO
+client_first = n,,n=user,r=rOprNGfwEbeRWgbNEkqO
+server_first = r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,x=ignored
+client_final_without_proof = c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+auth_message = n=user,r=rOprNGfwEbeRWgbNEkqO,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096,x=ignored,c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0
+client_proof_b64 = d24UzMlhS7PeppcL3+gXU4uQirgc4numW7I/GC9T1lg=
+client_proof = 776e14ccc9614bb3dea6970bdfe817538b908ab81ce27ba65bb23f182f53d658
+client_final = c=biws,r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,p=d24UzMlhS7PeppcL3+gXU4uQirgc4numW7I/GC9T1lg=
+server_signature_b64 = AcGT8td5oB/mWzU60V04rKq45FjBBXH0SwDChpqOU0Y=
+server_signature = 01c193f2d779a01fe65b353ad15d38acaab8e458c10571f44b00c2869a8e5346
+server_final = v=AcGT8td5oB/mWzU60V04rKq45FjBBXH0SwDChpqOU0Y=
+salted_password = c4a49510323ab4f952cac1fa99441939e78ea74d6be81ddf7096e87513dc615d
+client_key = a60fc923d67e8644a92d16b96eda5ef4656b0c725c484374be25535576996e8b
+stored_key = 586e5df283e6dceb5c3e791d8b8528ec191e664045ce971792e2e6b5bb13e2a6
+client_signature = d161ddef1f1fcdf7778b81b2b13249a7eefb86ca40aa38d2e5976c4d59cab8d3
+server_key = c1f3cbc1c13a9d35a14c0990eed97629ea225863e566a4314ab99f3f00e5d9d5
+derived_source = python+openssl+reference
+note = server-first with an unknown optional attribute after i=: RFC 5802 section 5.1 'Unknown optional extensions MUST be ignored upon receipt'. It stays in AuthMessage because AuthMessage uses server-first-message as received (section 3)
